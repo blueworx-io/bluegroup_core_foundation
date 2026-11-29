@@ -483,7 +483,12 @@ final class Lock {
 		// are not them. Each one the page has gets a dash after it, so no two different names come to read the same.
 		$html   = str_ireplace( array( 'bwplbr', 'bwplsv' ), array( 'bwplbr-', 'bwplsv-' ), $html );
 		$svgs   = array();
-		$masked = self::without_raw_text( self::set_aside_svgs( $html, $svgs ) );
+		$deep   = false;
+		$masked = self::without_raw_text( self::set_aside_svgs( $html, $svgs, $deep ) );
+		if ( $deep ) {
+			// Too many elements open to follow what an SVG sits in, so what it closes cannot be known.
+			return false;
+		}
 		return self::structure( $words ? self::as_words( $masked ) : $masked, $svgs, $every );
 	}
 
@@ -547,9 +552,10 @@ final class Lock {
 	 *
 	 * @param string   $html Markup from outside the sections.
 	 * @param string[] $svgs Filled with each SVG taken out, in order.
+	 * @param bool     $deep Set when the markup is too deep to follow.
 	 * @return string
 	 */
-	private static function set_aside_svgs( $html, &$svgs ) {
+	private static function set_aside_svgs( $html, &$svgs, &$deep ) {
 		$out   = '';
 		$taken = 0;
 		$pos   = 0;
@@ -573,6 +579,7 @@ final class Lock {
 				$taken  = $end;
 			}
 		}
+		$deep = $stack['bad'];
 		return $out . substr( $html, $taken );
 	}
 
@@ -618,7 +625,6 @@ final class Lock {
 	private static function fresh_state( $markup ) {
 		// The page itself is the first place that holds HTML: what is open in it can close an SVG that was left open.
 		$page = self::new_place( '' );
-		$page['soft'] = true;
 		return array(
 			'open'   => array( $page ),
 			'names'  => array( '' => array( 0 ) ),
@@ -651,7 +657,6 @@ final class Lock {
 			'id'   => 0,
 			'form' => false,
 			'over' => false,
-			'soft' => false,
 		);
 	}
 
@@ -717,16 +722,24 @@ final class Lock {
 		}
 		$kind = $last >= 0 ? $state['open'][ $last ]['kind'] : 'none';
 		$root = 'svg' === $name || 'math' === $name;
+		// MathML's annotation-xml holds HTML when its encoding says so; otherwise it is a MathML element that only lets an svg tag start a real SVG.
+		$note = 'math' === $kind && 'annotation-xml' === $name;
 		$text = ( 'svg' === $kind && in_array( $name, array( 'foreignobject', 'desc', 'title' ), true ) )
-			|| ( 'math' === $kind && in_array( $name, array( 'mi', 'mo', 'mn', 'ms', 'mtext' ), true ) );
+			|| ( 'math' === $kind && in_array( $name, array( 'mi', 'mo', 'mn', 'ms', 'mtext' ), true ) )
+			|| ( $note && ! empty( $token['html_enc'] ) );
 		if ( $root && 'html' === $kind ) {
 			self::reconstruct( $state['open'][ $last ] );
 			self::sync( $state, $last );
 		}
-		if ( $root || $text ) {
+		if ( $root || $text || $note ) {
 			if ( ! $token['self'] ) {
-				// Inside an SVG or MathML an svg or math tag is one more element of theirs, not the start of the other.
-				self::push_entry( $state, $name, $root ? ( 'svg' === $kind || 'math' === $kind ? $kind : $name ) : 'html' );
+				// Inside an SVG or MathML an svg or math tag is one more element of theirs, not the start of the other
+				// (an svg tag straight inside MathML's annotation-xml is the exception: it is a real SVG).
+				$ns = $name;
+				if ( 'svg' === $kind || 'math' === $kind ) {
+					$ns = 'svg' === $name && 'annotation-xml' === $state['open'][ $last ]['name'] ? 'svg' : $kind;
+				}
+				self::push_entry( $state, $name, $root ? $ns : ( $text ? 'html' : 'math' ) );
 			}
 			return $left;
 		}
@@ -993,8 +1006,7 @@ final class Lock {
 	 */
 	private static function el_push( &$place, $name ) {
 		if ( count( $place['s'] ) >= self::DEPTH ) {
-			// The page itself is not given up on, only not followed any deeper.
-			$place['over'] = ! $place['soft'];
+			$place['over'] = true;
 			return 0;
 		}
 		$id                   = ++$place['id'];
@@ -1799,19 +1811,45 @@ final class Lock {
 			$next = preg_match( '#</' . $name . '(?=[\s/>])#i', $html, $raw, PREG_OFFSET_CAPTURE, $end ) ? $raw[0][1] : $end;
 		}
 		return array(
-			'start'  => $start,
-			'end'    => $end,
-			'next'   => $next,
-			'kind'   => 'tag',
-			'name'   => $name,
-			'close'  => $close,
-			'self'   => $self,
-			'bad'    => false,
-			'breaks' => ! $close && self::breaks_out( $name, $tag[0] ),
-			'chars'  => $chars,
+			'start'    => $start,
+			'end'      => $end,
+			'next'     => $next,
+			'kind'     => 'tag',
+			'name'     => $name,
+			'close'    => $close,
+			'self'     => $self,
+			'bad'      => false,
+			'breaks'   => ! $close && self::breaks_out( $name, $tag[0] ),
+			'html_enc' => ! $close && 'annotation-xml' === $name && self::html_encoding( $tag[0] ),
+			'chars'    => $chars,
 		);
 	}
 
+	/**
+	 * Whether an annotation-xml tag says its content is HTML (the first encoding attribute counts, as in a browser).
+	 *
+	 * @param string $tag The whole tag.
+	 * @return bool
+	 */
+	private static function html_encoding( $tag ) {
+		if ( ! preg_match_all( '#[\s/]+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]*)))?#', substr( $tag, 15 ), $found, PREG_SET_ORDER ) ) {
+			return false;
+		}
+		foreach ( $found as $attr ) {
+			if ( 'encoding' !== strtolower( $attr[1] ) ) {
+				continue;
+			}
+			$value = '';
+			for ( $i = 2; $i <= 4; $i++ ) {
+				if ( isset( $attr[ $i ] ) && '' !== $attr[ $i ] ) {
+					$value = $attr[ $i ];
+					break;
+				}
+			}
+			return in_array( strtolower( $value ), array( 'text/html', 'application/xhtml+xml' ), true );
+		}
+		return false;
+	}
 	/**
 	 * Whether a start tag starts HTML again inside an SVG or MathML, ending it.
 	 *

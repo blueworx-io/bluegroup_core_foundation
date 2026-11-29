@@ -7,7 +7,8 @@
 - HTML written inside an SVG or MathML (a `div`, `p`, `b`, `br`, `span`, a `font` with a colour, face or size, and the like) ends it, as in a browser, so CDATA after it can no longer hide page elements. A large SVG is set aside up to that tag.
 - An end tag for something left open outside an SVG (`<i><svg></i>`) ends the SVG, and an `svg` inside MathML (or `math` inside an SVG) is just one more element of it.
 - A table part written inside an SVG's HTML place inside a table cell closes the cell, as in a browser.
-- Markup nested more than 200 levels deep inside an SVG's HTML places is not followed, so only the same markup is accepted there.
+- Markup nested more than 200 levels deep, on the page or inside an SVG's HTML places, is not followed when an SVG is on the page, so only the same markup is accepted there.
+- MathML's `annotation-xml` holds HTML when its encoding is `text/html` or `application/xhtml+xml`, and an `svg` tag straight inside it is a real SVG, as in a browser.
 ## Page lock 1.0.8
 
 - New version number, so it is told apart from any copy of 1.0.7.

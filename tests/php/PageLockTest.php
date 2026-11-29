@@ -862,6 +862,34 @@ final class PageLockTest extends TestCase {
 		$this->assert_iframe_is( $old, true );
 	}
 
+	public function test_a_page_nested_too_deep_to_follow_cannot_hide_elements_behind_an_svg(): void {
+		$GLOBALS['bwpl_wpautop_fails'] = [ 'BIGSVG' ];
+		// More than 200 elements open, then bold round an SVG whose end tag a browser takes for the bold's.
+		$old = '<p>Intro words</p>' . str_repeat( '<span>', 250 ) . '<b><svg viewBox="0 0 9 9"><path d="BIGSVG"/></b>' . self::CDATA_IFRAME . '</svg><p>After words</p>' . self::HERO;
+		$this->assertTrue( Lock::refuses( $old, str_replace( '<iframe src="x"></iframe>', '', $old ) ) );
+		$this->assertTrue( Lock::refuses( $old, $old . '<iframe src="x"></iframe>' ) );
+		$this->assertFalse( Lock::refuses( $old, $old ) );
+	}
+
+	public function test_mathml_annotation_xml_holds_html_and_a_real_svg(): void {
+		$GLOBALS['bwpl_wpautop_fails'] = [ 'BIGSVG' ];
+		// With an HTML encoding, what is inside is HTML: the link is a tag and the CDATA after it is a bogus comment.
+		foreach ( [ 'encoding="text/html"', "encoding='Application/XHTML+xml'", 'ENCODING=text/html' ] as $encoding ) {
+			$old = '<p>Intro words</p><math><annotation-xml ' . $encoding . '><a>x' . self::CDATA_IFRAME . '</a></annotation-xml></math><p>After words</p>' . self::HERO;
+			$this->assert_iframe_is( $old, false );
+		}
+		// Without one it is a MathML element, so the CDATA is text.
+		foreach ( [ '', 'encoding="text/plain"', 'title=" encoding=\'text/html\'"' ] as $encoding ) {
+			$old = '<p>Intro words</p><math><annotation-xml ' . $encoding . '><a>x' . self::CDATA_IFRAME . '</a></annotation-xml></math><p>After words</p>' . self::HERO;
+			$this->assert_iframe_is( $old, true );
+		}
+		// An svg tag straight inside it is a real SVG, with or without the encoding, so it is set aside and read on its own.
+		foreach ( [ ' encoding="text/html"', '' ] as $encoding ) {
+			$old = '<p>Intro words</p><math><annotation-xml' . $encoding . '><svg viewBox="0 0 9 9"><path d="BIGSVG"/><foreignObject><div>x</div></foreignObject>' . self::CDATA_IFRAME . '</svg></annotation-xml></math><p>After words</p>' . self::HERO;
+			$this->assert_iframe_is( $old, true );
+		}
+	}
+
 	public function test_html_nested_very_deep_in_an_svg_place_is_given_up_on_quickly(): void {
 		$GLOBALS['bwpl_wpautop_fails'] = [ 'BIGSVG' ];
 		$old   = '<p>Intro words</p><svg viewBox="0 0 9 9"><foreignObject>' . str_repeat( '<div>', 20000 ) . str_repeat( '</div>', 20000 ) . '</foreignObject><path d="BIGSVG"/></svg><p>After words</p>' . self::HERO;
