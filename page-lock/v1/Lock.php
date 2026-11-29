@@ -743,6 +743,13 @@ final class Lock {
 			}
 			return $left;
 		}
+		if ( 'math' === $kind ) {
+			// Every MathML element is kept, so what is current is known (an svg tag only starts a real SVG straight inside annotation-xml).
+			if ( ! $token['self'] ) {
+				self::push_entry( $state, $name, 'math' );
+			}
+			return $left;
+		}
 		if ( 'html' === $kind && ! self::table_outside( $state, $last, $name ) ) {
 			self::html_start( $state['open'][ $last ], $name );
 			self::sync( $state, $last );
@@ -1846,6 +1853,14 @@ final class Lock {
 					break;
 				}
 			}
+			// A browser reads character references in the value first ("text&#47;html"), each one once.
+			$value = (string) preg_replace_callback(
+				'/&(?:#(x[0-9a-f]+|[0-9]+);?|([a-z][a-z0-9]*);)/i',
+				function ( $ref ) {
+					return html_entity_decode( isset( $ref[2] ) ? $ref[0] : '&#' . $ref[1] . ';', ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+				},
+				$value
+			);
 			return in_array( strtolower( $value ), array( 'text/html', 'application/xhtml+xml' ), true );
 		}
 		return false;

@@ -878,8 +878,16 @@ final class PageLockTest extends TestCase {
 			$old = '<p>Intro words</p><math><annotation-xml ' . $encoding . '><a>x' . self::CDATA_IFRAME . '</a></annotation-xml></math><p>After words</p>' . self::HERO;
 			$this->assert_iframe_is( $old, false );
 		}
-		// Without one it is a MathML element, so the CDATA is text.
-		foreach ( [ '', 'encoding="text/plain"', 'title=" encoding=\'text/html\'"' ] as $encoding ) {
+		// A browser reads character references in the value first.
+		foreach ( [ 'encoding="text&#47;html"', 'encoding="&#x74;ext/html"', 'encoding="text&sol;html"', 'encoding=text&#47html' ] as $encoding ) {
+			$old = '<p>Intro words</p><math><annotation-xml ' . $encoding . '><a>x' . self::CDATA_IFRAME . '</a></annotation-xml></math><p>After words</p>' . self::HERO;
+			$this->assert_iframe_is( $old, false );
+		}
+		// An svg tag with another MathML element between it and annotation-xml is only a MathML element, so the mtext in it holds HTML.
+		$old = '<p>Intro words</p><math><annotation-xml><a><svg><mtext><a>x' . self::CDATA_IFRAME . '</a></mtext></svg></a></annotation-xml></math><p>After words</p>' . self::HERO;
+		$this->assert_iframe_is( $old, false );
+		// Without an HTML encoding it is a MathML element, so the CDATA is text.
+		foreach ( [ '', 'encoding="text/plain"', 'encoding="text&amp;#47;html"', 'title=" encoding=\'text/html\'"' ] as $encoding ) {
 			$old = '<p>Intro words</p><math><annotation-xml ' . $encoding . '><a>x' . self::CDATA_IFRAME . '</a></annotation-xml></math><p>After words</p>' . self::HERO;
 			$this->assert_iframe_is( $old, true );
 		}
