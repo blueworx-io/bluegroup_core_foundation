@@ -743,6 +743,13 @@ final class Lock {
 			}
 			return $left;
 		}
+		if ( 'html' === $kind && ( 'mglyph' === $name || 'malignmark' === $name ) && ! $state['open'][ $last ]['s'] && isset( self::words( 'mi|mo|mn|ms|mtext' )[ $state['open'][ $last ]['name'] ] ) ) {
+			// Straight inside MathML's text elements these two stay MathML, unlike every other tag there.
+			if ( ! $token['self'] ) {
+				self::push_entry( $state, $name, 'math' );
+			}
+			return $left;
+		}
 		if ( 'math' === $kind ) {
 			// Every MathML element is kept, so what is current is known (an svg tag only starts a real SVG straight inside annotation-xml).
 			if ( ! $token['self'] ) {
