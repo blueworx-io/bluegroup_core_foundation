@@ -563,7 +563,7 @@ final class PageLockTest extends TestCase {
 		$GLOBALS['bwpl_wpautop_fails'] = [ 'BIGSVG' ];
 		$svg = '<svg viewBox="0 0 9 9"><desc><![CDATA[ draw an <svg> here ]]></desc><path d="BIGSVG"/></svg>';
 		$old = '<p>Intro words</p>' . "\n\n" . $svg . '<p>After words</p>' . self::HERO;
-		$this->assertFalse( Lock::refuses( $old, str_replace( 'After words', 'New words', $old ) ) );
+		$this->assertFalse( Lock::refuses( $old, str_replace( 'After words', 'New words', $old ) ), $old );
 		$this->assertTrue( Lock::refuses( $old, $old . '<iframe src="x"></iframe>' ) );
 	}
 
@@ -671,7 +671,7 @@ final class PageLockTest extends TestCase {
 		$svg = '<svg viewBox="0 0 9 9"><path d="BIGSVG"/></svg>';
 		// CDATA inside MathML runs to "]]>", so the ">" and the svg tag inside it are only text.
 		$old = '<p>Intro words</p><math><![CDATA[ a > b <svg> ]]></math>' . $svg . '<p>After words</p>' . self::HERO;
-		$this->assertFalse( Lock::refuses( $old, str_replace( 'After words', 'New words', $old ) ) );
+		$this->assertFalse( Lock::refuses( $old, str_replace( 'After words', 'New words', $old ) ), $old );
 		$this->assertTrue( Lock::refuses( $old, $old . '<iframe src="x"></iframe>' ) );
 		// Inside MathML text an HTML tag starts HTML again, so CDATA after it is not CDATA and the SVG is a real one.
 		$real = '<p>Intro words</p><math><mtext><b><![CDATA[ a > b ' . $svg . ' ]]></b></mtext></math><p>After words</p>' . self::HERO;
@@ -759,7 +759,7 @@ final class PageLockTest extends TestCase {
 	public function test_text_after_an_html_child_closes_in_an_svg_description_is_still_text(): void {
 		$GLOBALS['bwpl_wpautop_fails'] = [ 'BIGSVG' ];
 		$old = '<p>Intro words</p><svg viewBox="0 0 9 9"><desc><b>Note</b> <![CDATA[ a > b </svg> ]]></desc><path d="BIGSVG"/></svg><p>After words</p>' . self::HERO;
-		$this->assertFalse( Lock::refuses( $old, str_replace( 'After words', 'New words', $old ) ) );
+		$this->assertFalse( Lock::refuses( $old, str_replace( 'After words', 'New words', $old ) ), $old );
 		$this->assertTrue( Lock::refuses( $old, $old . '<iframe src="x"></iframe>' ) );
 	}
 
@@ -774,8 +774,169 @@ final class PageLockTest extends TestCase {
 	public function test_a_tag_left_open_in_an_svg_description_is_closed_with_its_parent(): void {
 		$GLOBALS['bwpl_wpautop_fails'] = [ 'BIGSVG' ];
 		$old = '<p>Intro words</p><svg viewBox="0 0 9 9"><desc><ul><li>Note</ul> <![CDATA[ a > b </svg> ]]></desc><path d="BIGSVG"/></svg><p>After words</p>' . self::HERO;
-		$this->assertFalse( Lock::refuses( $old, str_replace( 'After words', 'New words', $old ) ) );
+		$this->assertFalse( Lock::refuses( $old, str_replace( 'After words', 'New words', $old ) ), $old );
 		$this->assertTrue( Lock::refuses( $old, $old . '<iframe src="x"></iframe>' ) );
+	}
+
+	/**
+	 * What the test pages below have in common: "<iframe>" written after a CDATA-looking start is a real
+	 * element when a browser reads the CDATA as a bogus comment (it ends at the first ">"), and hidden text when it is real CDATA.
+	 */
+	private const CDATA_IFRAME = '<![CDATA[ a > <iframe src="x"></iframe> ]]>';
+
+	/**
+	 * Whether taking the iframe out of a page is refused, and whether editing words is not.
+	 *
+	 * @param string $old    The page.
+	 * @param bool   $hidden Whether the iframe is meant to be hidden text (so taking it out is allowed).
+	 */
+	private function assert_iframe_is( string $old, bool $hidden ): void {
+		$this->assertFalse( Lock::refuses( $old, str_replace( 'After words', 'New words', $old ) ), $old );
+		$this->assertSame( ! $hidden, Lock::refuses( $old, str_replace( '<iframe src="x"></iframe>', '', $old ) ), $old );
+	}
+
+	public function test_a_closing_tag_in_an_svg_description_does_not_end_what_a_browser_keeps_open(): void {
+		$GLOBALS['bwpl_wpautop_fails'] = [ 'BIGSVG' ];
+		$page = function ( $desc ) {
+			return '<p>Intro words</p><svg viewBox="0 0 9 9"><desc>' . $desc . '</desc><path d="BIGSVG"/></svg><p>After words</p>' . self::HERO;
+		};
+		// A span's end tag cannot reach past a div, so both stay open and the CDATA after them is a bogus comment.
+		$this->assert_iframe_is( $page( '<span><div></span>' . self::CDATA_IFRAME . '</div></span>' ), false );
+		// The description's own end tag does nothing while an HTML tag is open in it.
+		$this->assert_iframe_is( $page( '<b></desc>' . self::CDATA_IFRAME . '</b>' ), false );
+		// A formatting tag a paragraph's end tag closed comes back with the next words, so the CDATA after them is a bogus comment too.
+		$this->assert_iframe_is( $page( '<p><b>Note</p> more ' . self::CDATA_IFRAME . '</b>' ), false );
+		// A formatting tag the end tag of a block it holds is left open too, as the block moves out.
+		$this->assert_iframe_is( $page( '<b><div></b>text' . self::CDATA_IFRAME . '</div></b>' ), false );
+		// What a browser does close stays closed, so the CDATA after it is still text.
+		$this->assert_iframe_is( $page( '<div><span></div> ' . self::CDATA_IFRAME ), true );
+		$this->assert_iframe_is( $page( '<ul><li>Note</ul> ' . self::CDATA_IFRAME ), true );
+		$this->assert_iframe_is( $page( '<b>Note</b> ' . self::CDATA_IFRAME ), true );
+	}
+
+	public function test_html_in_an_svg_place_is_closed_the_way_a_browser_closes_it(): void {
+		$GLOBALS['bwpl_wpautop_fails'] = [ 'BIGSVG' ];
+		$page = function ( $inside ) {
+			return '<p>Intro words</p><svg viewBox="0 0 9 9"><foreignObject>' . $inside . '</foreignObject><path d="BIGSVG"/></svg><p>After words</p>' . self::HERO;
+		};
+		$hidden = [
+			'<p>One<p>Two</p>',
+			'<ul><li>One<li>Two</ul>',
+			'<h1>One<h2>Two</h2>',
+			'<div><span><p>x</div>',
+			'<table><tr><td>One<td>Two</table>',
+			'<b><i>x</b>y</i>',
+			'<dl><dt>One<dd>Two<dt>Three</dl>',
+			'<form><input></form>',
+		];
+		foreach ( $hidden as $inside ) {
+			// Closed by now, so the CDATA after it is text and what is inside it is not a tag.
+			$this->assert_iframe_is( $page( $inside . self::CDATA_IFRAME ), true );
+		}
+		$open = [
+			'<p>One<p>Two' => '</p>',
+			'<ul><li>One<li>Two' => '</ul>',
+			'<h1>One<h2>Two' => '</h2>',
+			'<table><tr><td>One<td>Two' => '</table>',
+			'<b><i>x</b>y' => '</i>',
+			'<div><p>One' => '</div>',
+		];
+		foreach ( $open as $inside => $close ) {
+			// Still open, so the CDATA after it is a bogus comment and the iframe is a tag.
+			$this->assert_iframe_is( $page( $inside . self::CDATA_IFRAME . $close ), false );
+		}
+		// HTML that ends an SVG inside the place leaves the place open.
+		$this->assert_iframe_is( $page( '<svg><div>' . self::CDATA_IFRAME . '</div>' ), false );
+	}
+
+	public function test_an_end_tag_for_html_left_open_round_an_svg_ends_the_svg(): void {
+		$GLOBALS['bwpl_wpautop_fails'] = [ 'BIGSVG' ];
+		$svg = '<svg viewBox="0 0 9 9"><path d="BIGSVG"/>';
+		// A browser ends an SVG that is still open when the end tag of an HTML element round it comes, and the tag is the page's.
+		foreach ( [ '<i>' . $svg . '</i>', '<b><p>' . $svg . '</b>', '<div>' . $svg . '<g></div>', '<table><tr><td>' . $svg . '<foreignObject></table>' ] as $left ) {
+			$old = '<p>Intro words</p>' . $left . self::CDATA_IFRAME . '<p>After words</p>' . self::HERO;
+			$this->assert_iframe_is( $old, false );
+		}
+		// An end tag that is not for it does nothing, so the SVG stays open to its own end.
+		$old = '<p>Intro words</p><i>' . $svg . '<desc></b></desc>' . self::CDATA_IFRAME . '</svg></i><p>After words</p>' . self::HERO;
+		$this->assert_iframe_is( $old, true );
+	}
+
+	public function test_a_page_nested_too_deep_to_follow_cannot_hide_elements_behind_an_svg(): void {
+		$GLOBALS['bwpl_wpautop_fails'] = [ 'BIGSVG' ];
+		// More than 200 elements open, then bold round an SVG whose end tag a browser takes for the bold's.
+		$old = '<p>Intro words</p>' . str_repeat( '<span>', 250 ) . '<b><svg viewBox="0 0 9 9"><path d="BIGSVG"/></b>' . self::CDATA_IFRAME . '</svg><p>After words</p>' . self::HERO;
+		$this->assertTrue( Lock::refuses( $old, str_replace( '<iframe src="x"></iframe>', '', $old ) ) );
+		$this->assertTrue( Lock::refuses( $old, $old . '<iframe src="x"></iframe>' ) );
+		$this->assertFalse( Lock::refuses( $old, $old ) );
+	}
+
+	public function test_mathml_annotation_xml_holds_html_and_a_real_svg(): void {
+		$GLOBALS['bwpl_wpautop_fails'] = [ 'BIGSVG' ];
+		// With an HTML encoding, what is inside is HTML: the link is a tag and the CDATA after it is a bogus comment.
+		foreach ( [ 'encoding="text/html"', "encoding='Application/XHTML+xml'", 'ENCODING=text/html' ] as $encoding ) {
+			$old = '<p>Intro words</p><math><annotation-xml ' . $encoding . '><a>x' . self::CDATA_IFRAME . '</a></annotation-xml></math><p>After words</p>' . self::HERO;
+			$this->assert_iframe_is( $old, false );
+		}
+		// A browser reads character references in the value first.
+		foreach ( [ 'encoding="text&#47;html"', 'encoding="&#x74;ext/html"', 'encoding="text&sol;html"', 'encoding=text&#47html' ] as $encoding ) {
+			$old = '<p>Intro words</p><math><annotation-xml ' . $encoding . '><a>x' . self::CDATA_IFRAME . '</a></annotation-xml></math><p>After words</p>' . self::HERO;
+			$this->assert_iframe_is( $old, false );
+		}
+		// An svg tag with another MathML element between it and annotation-xml is only a MathML element, so the mtext in it holds HTML.
+		$old = '<p>Intro words</p><math><annotation-xml><a><svg><mtext><a>x' . self::CDATA_IFRAME . '</a></mtext></svg></a></annotation-xml></math><p>After words</p>' . self::HERO;
+		$this->assert_iframe_is( $old, false );
+		// Straight inside MathML's text elements mglyph and malignmark stay MathML, so the svg in them is MathML too and its mtext holds HTML.
+		foreach ( [ 'mglyph', 'malignmark' ] as $stays ) {
+			$old = '<p>Intro words</p><math><mi><' . $stays . '><svg><mtext><a>x' . self::CDATA_IFRAME . '</a></mtext></svg></' . $stays . '></mi></math><p>After words</p>' . self::HERO;
+			$this->assert_iframe_is( $old, false );
+		}
+		// With an HTML element open between, it is an HTML element and the svg is a real SVG.
+		$old = '<p>Intro words</p><math><mi><b><mglyph><svg><mtext><a>x' . self::CDATA_IFRAME . '</a></mtext></svg></mglyph></b></mi></math><p>After words</p>' . self::HERO;
+		$this->assert_iframe_is( $old, true );
+		// Without an HTML encoding it is a MathML element, so the CDATA is text.
+		foreach ( [ '', 'encoding="text/plain"', 'encoding="text&amp;#47;html"', 'title=" encoding=\'text/html\'"' ] as $encoding ) {
+			$old = '<p>Intro words</p><math><annotation-xml ' . $encoding . '><a>x' . self::CDATA_IFRAME . '</a></annotation-xml></math><p>After words</p>' . self::HERO;
+			$this->assert_iframe_is( $old, true );
+		}
+		// An svg tag straight inside it is a real SVG, with or without the encoding, so it is set aside and read on its own.
+		foreach ( [ ' encoding="text/html"', '' ] as $encoding ) {
+			$old = '<p>Intro words</p><math><annotation-xml' . $encoding . '><svg viewBox="0 0 9 9"><path d="BIGSVG"/><foreignObject><div>x</div></foreignObject>' . self::CDATA_IFRAME . '</svg></annotation-xml></math><p>After words</p>' . self::HERO;
+			$this->assert_iframe_is( $old, true );
+		}
+	}
+
+	public function test_html_nested_very_deep_in_an_svg_place_is_given_up_on_quickly(): void {
+		$GLOBALS['bwpl_wpautop_fails'] = [ 'BIGSVG' ];
+		$old   = '<p>Intro words</p><svg viewBox="0 0 9 9"><foreignObject>' . str_repeat( '<div>', 20000 ) . str_repeat( '</div>', 20000 ) . '</foreignObject><path d="BIGSVG"/></svg><p>After words</p>' . self::HERO;
+		$began = microtime( true );
+		// Too deep to follow, so only the same markup is accepted.
+		$this->assertTrue( Lock::refuses( $old, str_replace( 'After words', 'New words', $old ) ) );
+		$this->assertFalse( Lock::refuses( $old, $old ) );
+		$this->assertLessThan( 10, microtime( true ) - $began );
+	}
+
+	public function test_html_that_leaves_mathml_cannot_let_cdata_hide_page_elements(): void {
+		// Each of these starts HTML again, so MathML ends there and the CDATA after it is a bogus comment.
+		foreach ( [ '<div>', '<b>', '<p>', '<br>', '<br/>', '<span>', '<table>', '<font color="red">', '</p>', '</br>' ] as $leave ) {
+			$old = '<p>Intro words</p><math>' . $leave . self::CDATA_IFRAME . '<p>After words</p>' . self::HERO;
+			$this->assert_iframe_is( $old, false );
+		}
+		// These do not: a font without those attributes stays in MathML, and MathML text holds HTML without leaving.
+		foreach ( [ '<font>', '<mtext><b>x</b></mtext>' ] as $stay ) {
+			$old = '<p>Intro words</p><math>' . $stay . self::CDATA_IFRAME . '<p>After words</p>' . self::HERO;
+			$this->assert_iframe_is( $old, true );
+		}
+	}
+
+	public function test_html_that_leaves_an_svg_ends_the_svg(): void {
+		$GLOBALS['bwpl_wpautop_fails'] = [ 'BIGSVG' ];
+		// A div directly inside an SVG ends the SVG, so a large SVG is set aside up to it, and the CDATA after it is a bogus comment.
+		$old = '<p>Intro words</p><svg viewBox="0 0 9 9"><path d="BIGSVG"/><div>' . self::CDATA_IFRAME . '</div><p>After words</p>' . self::HERO;
+		$this->assert_iframe_is( $old, false );
+		// Inside the SVG's own HTML places it ends nothing.
+		$old = '<p>Intro words</p><svg viewBox="0 0 9 9"><path d="BIGSVG"/><foreignObject><div>One</div></foreignObject>' . self::CDATA_IFRAME . '</svg><p>After words</p>' . self::HERO;
+		$this->assert_iframe_is( $old, true );
 	}
 
 	public function test_a_deeply_nested_svg_is_read_quickly(): void {
