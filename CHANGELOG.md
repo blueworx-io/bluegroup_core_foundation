@@ -1,5 +1,13 @@
 # Changelog
 
+## Page lock 1.0.9
+
+- New version number, so it is told apart from any copy of 1.0.8.
+- HTML inside an SVG's description, title or foreignObject (and MathML's text) is now closed the way a browser closes it. An end tag no longer closes more than a browser does (`<span><div></span>` leaves both open, and `</desc>` does nothing while an HTML tag is open in it), and a formatting tag a browser opens again (`<p><b>Note</p> more`) is open again, so CDATA after them is read as a browser reads it and cannot hide a tag.
+- HTML written inside an SVG or MathML (a `div`, `p`, `b`, `br`, `span`, a `font` with a colour, face or size, and the like) ends it, as in a browser, so CDATA after it can no longer hide page elements. A large SVG is set aside up to that tag.
+- An end tag for something left open outside an SVG (`<i><svg></i>`) ends the SVG, and an `svg` inside MathML (or `math` inside an SVG) is just one more element of it.
+- A table part written inside an SVG's HTML place inside a table cell closes the cell, as in a browser.
+- Markup nested more than 200 levels deep inside an SVG's HTML places is not followed, so only the same markup is accepted there.
 ## Page lock 1.0.8
 
 - New version number, so it is told apart from any copy of 1.0.7.

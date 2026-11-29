@@ -51,6 +51,57 @@ final class Lock {
 	/** Elements that never have an end tag. */
 	const VOID = array( 'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr' );
 
+	/** HTML elements a browser calls special: an end tag for something else cannot reach past one. */
+	const SPECIAL = 'address|applet|area|article|aside|base|basefont|bgsound|blockquote|body|br|button|caption|center|col|colgroup|dd|details|dir|div|dl|dt|embed|fieldset|figcaption|figure|footer|form|frame|frameset|h1|h2|h3|h4|h5|h6|head|header|hgroup|hr|html|iframe|img|input|keygen|li|link|listing|main|marquee|menu|meta|nav|noembed|noframes|noscript|object|ol|p|param|plaintext|pre|script|search|section|select|source|style|summary|table|tbody|td|template|textarea|tfoot|th|thead|title|tr|track|ul|wbr|xmp';
+
+	/** Elements an end tag does not reach past when it looks for the one it closes. */
+	const SCOPE = 'applet|caption|html|table|td|th|marquee|object|template';
+
+	/** The same, for a paragraph (and a button). */
+	const SCOPE_BUTTON = self::SCOPE . '|button';
+
+	/** The same, for a list item. */
+	const SCOPE_LIST = self::SCOPE . '|ol|ul';
+
+	/** The same, for a table part. */
+	const SCOPE_TABLE = 'html|table|template';
+
+	/** Formatting elements: closed wrongly, a browser opens them again with the next words. */
+	const FORMATTING = 'a|b|big|code|em|font|i|nobr|s|small|strike|strong|tt|u';
+
+	/** HTML tags that, written inside an SVG or MathML, end it. A font does too when it has a colour, face or size. */
+	const BREAKOUT = 'b|big|blockquote|body|br|center|code|dd|div|dl|dt|em|embed|h1|h2|h3|h4|h5|h6|head|hr|i|img|li|listing|menu|meta|nobr|ol|p|pre|ruby|s|small|span|strong|strike|sub|sup|table|tt|u|ul|var';
+
+	/** End tags that close a block when one is open. */
+	const BLOCK_END = 'address|article|aside|blockquote|button|center|details|dialog|dir|div|dl|fieldset|figcaption|figure|footer|header|hgroup|listing|main|menu|nav|ol|pre|search|section|summary|ul';
+
+	/** Start tags that close a paragraph that is open. */
+	const CLOSES_P = 'address|article|aside|blockquote|center|details|dialog|dir|div|dl|fieldset|figcaption|figure|footer|form|h1|h2|h3|h4|h5|h6|header|hgroup|hr|listing|main|menu|nav|ol|p|plaintext|pre|search|section|summary|table|ul|xmp';
+
+	/** Start tags that do not bring back formatting a browser left open. */
+	const NO_RECONSTRUCT = 'address|article|aside|base|basefont|bgsound|blockquote|center|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h1|h2|h3|h4|h5|h6|head|header|hgroup|hr|html|body|iframe|li|link|listing|main|menu|meta|nav|noembed|noframes|ol|p|param|plaintext|pre|rb|rp|rt|rtc|script|search|section|source|style|summary|table|template|textarea|title|track|ul';
+
+	/** Start tags a browser ignores inside the body. */
+	const IGNORED_START = 'html|head|body|frame|frameset';
+
+	/** Table parts that open with a start tag. */
+	const TABLE_PARTS = 'caption|col|colgroup|tbody|td|tfoot|th|thead|tr';
+
+	/** Table parts whose end tag closes them wherever they are open. */
+	const TABLE_ENDS = 'td|th|tr|tbody|thead|tfoot|caption|table';
+
+	/** HTML elements that have no end tag, or none a browser waits for. */
+	const VOID_ALL = 'area|base|basefont|bgsound|bwplsvg|br|col|embed|frame|hr|img|input|keygen|link|meta|param|source|track|wbr';
+
+	/** Elements a browser closes by itself when something that has to be inside a ruby, list or option starts. */
+	const IMPLIED = 'dd|dt|li|optgroup|option|p|rb|rp|rt|rtc';
+
+	/** How many places that hold HTML, one inside the other, a table part's tag is followed out through. */
+	const OUTSIDE = 50;
+
+	/** How many HTML elements deep a place that holds HTML is followed. Markup deeper than that is not read. */
+	const DEPTH = 200;
+
 	/** Elements that are part of the words they sit in. */
 	const INLINE = 'a|abbr|b|bdi|bdo|br|cite|code|del|em|font|i|ins|kbd|mark|q|s|samp|small|span|strike|strong|sub|sup|time|tt|u|var|wbr';
 
@@ -72,7 +123,7 @@ final class Lock {
 	 *
 	 * @var string
 	 */
-	private static $version = '1.0.8';
+	private static $version = '1.0.9';
 
 	/**
 	 * True while the lock writes its own flag, so its own guard lets it through.
@@ -374,7 +425,7 @@ final class Lock {
 		$safe  = '';
 		$taken = 0;
 		$pos   = 0;
-		$state = self::fresh_state();
+		$state = self::fresh_state( $html );
 		while ( true ) {
 			$token = self::next_token( $html, $pos, self::is_foreign( $state ) );
 			if ( null === $token ) {
@@ -503,7 +554,7 @@ final class Lock {
 		$taken = 0;
 		$pos   = 0;
 		$start = 0;
-		$stack = self::fresh_state();
+		$stack = self::fresh_state( $html );
 		while ( true ) {
 			$token = self::next_token( $html, $pos, self::is_foreign( $stack ) );
 			if ( ! is_array( $token ) ) {
@@ -511,17 +562,15 @@ final class Lock {
 			}
 			$pos    = $token['next'];
 			$before = $stack['svg'];
-			self::track( $stack, $token );
-			if ( 'svg' !== $token['name'] || ( $token['close'] && $before < 1 ) ) {
-				continue;
-			}
-			if ( ! $token['close'] && 0 === $before ) {
+			// A tag that starts HTML again ends the SVG it was in, and is not part of it.
+			$left = self::track( $stack, $token );
+			if ( 0 === $before && $stack['svg'] > 0 ) {
 				$start = $token['start'];
-			}
-			if ( 0 === $stack['svg'] ) {
-				$svgs[] = substr( $html, $start, $token['end'] - $start );
+			} elseif ( $before > 0 && 0 === $stack['svg'] ) {
+				$end    = $left ? $token['start'] : $token['end'];
+				$svgs[] = substr( $html, $start, $end - $start );
 				$out   .= substr( $html, $taken, $start - $taken ) . '<bwplsvg/>';
-				$taken  = $token['end'];
+				$taken  = $end;
 			}
 		}
 		return $out . substr( $html, $taken );
@@ -541,7 +590,7 @@ final class Lock {
 		$out   = '';
 		$taken = 0;
 		$pos   = 0;
-		$state = self::fresh_state();
+		$state = self::fresh_state( $html );
 		while ( true ) {
 			$token = self::next_token( $html, $pos, self::is_foreign( $state ) );
 			if ( null === $token ) {
@@ -560,14 +609,64 @@ final class Lock {
 	/**
 	 * A fresh record of what is being read, for track().
 	 *
+	 * Markup with no SVG or MathML in it has nothing to track: what is open in HTML only matters
+	 * to an SVG or MathML that is open too. Such markup is passed over, which keeps ordinary pages quick.
+	 *
+	 * @param string $markup The markup that is going to be read.
 	 * @return array
 	 */
-	private static function fresh_state() {
+	private static function fresh_state( $markup ) {
+		// The page itself is the first place that holds HTML: what is open in it can close an SVG that was left open.
+		$page = self::new_place( '' );
+		$page['soft'] = true;
 		return array(
-			'open'  => array(),
-			'names' => array(),
-			'svg'   => 0,
+			'open'   => array( $page ),
+			'names'  => array( '' => array( 0 ) ),
+			'svg'    => 0,
+			'busy'   => array(),
+			'places' => array( 0 ),
+			'bad'    => false,
+			'idle'   => false === stripos( $markup, '<svg' ) && false === stripos( $markup, '<math' ),
 		);
+	}
+
+	/**
+	 * A place that holds HTML (an SVG's foreignObject, desc and title, or one of MathML's text elements).
+	 *
+	 * It keeps the HTML elements open inside it, as a browser's own list of open elements does ('s': name and
+	 * number, innermost last), how many of each name ('c'), which of them are still open ('live'), and the
+	 * formatting elements a browser would bring back with the next words ('f', false for a marker).
+	 *
+	 * @param string $name The element's name.
+	 * @return array
+	 */
+	private static function new_place( $name ) {
+		return array(
+			'name' => $name,
+			'kind' => 'html',
+			's'    => array(),
+			'c'    => array(),
+			'f'    => array(),
+			'live' => array(),
+			'id'   => 0,
+			'form' => false,
+			'over' => false,
+			'soft' => false,
+		);
+	}
+
+	/**
+	 * A list of names written with bars as a set to look names up in.
+	 *
+	 * @param string $list Names with a bar between them.
+	 * @return array The names as keys.
+	 */
+	private static function words( $list ) {
+		static $sets = array();
+		if ( ! isset( $sets[ $list ] ) ) {
+			$sets[ $list ] = array_flip( explode( '|', $list ) );
+		}
+		return $sets[ $list ];
 	}
 
 	/**
@@ -575,69 +674,272 @@ final class Lock {
 	 * SVG or MathML the rules for those apply, and HTML starts again inside the
 	 * places that hold HTML (an SVG's foreignObject, desc and title, and MathML's text).
 	 *
-	 * Only those elements are kept, and how many of each is open, so a long run of
-	 * other tags costs nothing and a deeply nested SVG is not walked again for each tag.
+	 * Only the SVG, MathML and those places are kept, so a long run of other tags costs
+	 * nothing and a deeply nested SVG is not walked again for each tag. What is open
+	 * inside a place that holds HTML follows a browser's rules (see html_start() and html_end()).
 	 *
-	 * @param array $state From fresh_state(): the open elements (name, kind, and for a place that holds HTML the elements opened inside it and how many of each), innermost last.
+	 * @param array $state From fresh_state().
 	 * @param array $token A token from next_token().
-	 * @return void
+	 * @return bool Whether the tag started HTML again, so it ended the SVG or MathML it was in and is not part of it.
 	 */
 	private static function track( &$state, $token ) {
-		$name = $token['name'];
-		if ( null === $name ) {
-			return;
+		if ( $state['idle'] ) {
+			return false;
 		}
 		$count = count( $state['open'] );
-		$kind  = $count ? $state['open'][ $count - 1 ][1] : 'html';
-		if ( $token['close'] ) {
-			if ( ! empty( $state['names'][ $name ] ) ) {
-				for ( $i = $count - 1; $i >= 0; $i-- ) {
-					if ( $state['open'][ $i ][0] === $name ) {
-						// Taken off one at a time, so a long list is not copied for each closing tag.
-						for ( $j = $count - 1; $j >= $i; $j-- ) {
-							$gone = array_pop( $state['open'] );
-							--$state['names'][ $gone[0] ];
-							if ( 'svg' === $gone[0] ) {
-								--$state['svg'];
-							}
-						}
-						return;
+		if ( $token['chars'] && $count && 'html' === $state['open'][ $count - 1 ]['kind'] && $state['open'][ $count - 1 ]['f'] ) {
+			// Words (even a space) bring back the formatting a browser left open, so what follows is not straight inside the place.
+			self::words_in( $state['open'][ $count - 1 ], $token['chars'] );
+			self::sync( $state, $count - 1 );
+		}
+		if ( null === $token['name'] ) {
+			return false;
+		}
+		return $token['close'] ? self::track_end( $state, $token['name'] ) : self::track_start( $state, $token );
+	}
+
+	/**
+	 * Reads a start tag for track().
+	 *
+	 * @param array $state From fresh_state().
+	 * @param array $token A token from next_token().
+	 * @return bool Whether it started HTML again, ending the SVG or MathML it was in.
+	 */
+	private static function track_start( &$state, $token ) {
+		$name = $token['name'];
+		$left = false;
+		$last = count( $state['open'] ) - 1;
+		if ( $last >= 0 && 'html' !== $state['open'][ $last ]['kind'] && $token['breaks'] ) {
+			// Like a browser, HTML written inside an SVG or MathML ends it, up to the nearest place that holds HTML.
+			self::pop_foreign( $state );
+			$last = count( $state['open'] ) - 1;
+			$left = true;
+		}
+		$kind = $last >= 0 ? $state['open'][ $last ]['kind'] : 'none';
+		$root = 'svg' === $name || 'math' === $name;
+		$text = ( 'svg' === $kind && in_array( $name, array( 'foreignobject', 'desc', 'title' ), true ) )
+			|| ( 'math' === $kind && in_array( $name, array( 'mi', 'mo', 'mn', 'ms', 'mtext' ), true ) );
+		if ( $root && 'html' === $kind ) {
+			self::reconstruct( $state['open'][ $last ] );
+			self::sync( $state, $last );
+		}
+		if ( $root || $text ) {
+			if ( ! $token['self'] ) {
+				// Inside an SVG or MathML an svg or math tag is one more element of theirs, not the start of the other.
+				self::push_entry( $state, $name, $root ? ( 'svg' === $kind || 'math' === $kind ? $kind : $name ) : 'html' );
+			}
+			return $left;
+		}
+		if ( 'html' === $kind && ! self::table_outside( $state, $last, $name ) ) {
+			self::html_start( $state['open'][ $last ], $name );
+			self::sync( $state, $last );
+		}
+		return $left;
+	}
+
+	/**
+	 * A table part's start tag written in a place that holds HTML which is itself inside a table (a cell, a row):
+	 * a browser reads it by the table's rules, so it closes the cell or row, and the place with it.
+	 *
+	 * @param array  $state From fresh_state().
+	 * @param int    $last  Where the innermost place is.
+	 * @param string $name  The tag's name.
+	 * @return bool Whether it was read in a place further out.
+	 */
+	private static function table_outside( &$state, $last, $name ) {
+		if ( ! isset( self::words( self::TABLE_PARTS . '|table' )[ $name ] ) || '' !== self::table_mode( $state['open'][ $last ] ) ) {
+			return false;
+		}
+		for ( $k = count( $state['places'] ) - 2; $k >= 0 && $k >= count( $state['places'] ) - 2 - self::OUTSIDE; $k-- ) {
+			$at   = $state['places'][ $k ];
+			$mode = self::table_mode( $state['open'][ $at ] );
+			if ( '' === $mode ) {
+				continue;
+			}
+			if ( 'table' === $name ) {
+				// A table in a cell is a table in the cell. Anywhere else in a table it closes the table first.
+				if ( 'cell' === $mode ) {
+					return false;
+				}
+				$table = self::el_near( $state['open'][ $at ], 'table' );
+				if ( $table < 0 ) {
+					return false;
+				}
+				self::pop_to( $state, $at + 1 );
+				self::el_pop_to( $state['open'][ $at ], $table );
+				if ( 'caption' === $mode ) {
+					self::clear_formatting( $state['open'][ $at ] );
+				}
+				self::html_start( $state['open'][ $at ], 'table' );
+				self::sync( $state, $at );
+				return true;
+			}
+			$copy   = $state['open'][ $at ];
+			$before = $copy['s'];
+			self::table_start( $copy, $name );
+			if ( $copy['s'] !== $before ) {
+				self::pop_to( $state, $at + 1 );
+				$state['open'][ $at ] = $copy;
+				self::sync( $state, $at );
+			}
+			return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Reads an end tag for track(), as a browser does: in an SVG or MathML it closes the element it names,
+	 * and in HTML it follows the HTML rules, so the SVG or MathML round it stays open until its own end.
+	 *
+	 * @param array  $state From fresh_state().
+	 * @param string $name  The tag's name.
+	 * @return bool Whether it is an HTML tag that ended the SVG or MathML it was in, so it is not part of it.
+	 */
+	private static function track_end( &$state, $name ) {
+		$last = count( $state['open'] ) - 1;
+		if ( 'br' === $name || 'p' === $name ) {
+			// These two end tags are HTML wherever they are: they end the SVG or MathML they are in, as a start tag of HTML does.
+			$left = false;
+			if ( $last >= 0 && 'html' !== $state['open'][ $last ]['kind'] ) {
+				self::pop_foreign( $state );
+				$last = count( $state['open'] ) - 1;
+				$left = true;
+			}
+			if ( $last >= 0 ) {
+				self::html_end( $state['open'][ $last ], $name );
+				self::sync( $state, $last );
+			}
+			return $left;
+		}
+		if ( isset( self::words( self::TABLE_ENDS )[ $name ] ) ) {
+			return self::table_end( $state, $name );
+		}
+		$busy  = $state['busy'] ? $state['busy'][ count( $state['busy'] ) - 1 ] : -1;
+		$match = empty( $state['names'][ $name ] ) ? -1 : $state['names'][ $name ][ count( $state['names'][ $name ] ) - 1 ];
+		if ( $match > $busy ) {
+			// An SVG or MathML element of that name is open, with nothing HTML open above it.
+			self::pop_to( $state, $match );
+			return false;
+		}
+		if ( $busy < 0 || $state['places'][ count( $state['places'] ) - 1 ] !== $busy ) {
+			// Nothing HTML is open that it could close, or another place that holds HTML stands in the way.
+			return false;
+		}
+		$closed = self::html_end( $state['open'][ $busy ], $name );
+		self::sync( $state, $busy );
+		if ( $closed ) {
+			// An SVG or MathML element opened inside the HTML is closed with it, and the tag is the page's, not the SVG's.
+			self::pop_to( $state, $busy + 1 );
+		}
+		return $closed;
+	}
+
+	/**
+	 * A table part's end tag: it closes that part (and what is open in it) wherever it is open, even outside
+	 * the place it is written in, as a browser's table rules do not stop at an SVG's or MathML's HTML places.
+	 *
+	 * @param array  $state From fresh_state().
+	 * @param string $name  The tag's name.
+	 * @return bool Whether it closed something.
+	 */
+	private static function table_end( &$state, $name ) {
+		for ( $k = count( $state['places'] ) - 1; $k >= 0 && $k >= count( $state['places'] ) - 1 - self::OUTSIDE; $k-- ) {
+			$at = $state['places'][ $k ];
+			for ( $i = count( $state['open'][ $at ]['s'] ) - 1; $i >= 0; $i-- ) {
+				$here = $state['open'][ $at ]['s'][ $i ][0];
+				if ( $here === $name ) {
+					self::pop_to( $state, $at + 1 );
+					self::el_pop_to( $state['open'][ $at ], $i );
+					if ( 'td' === $name || 'th' === $name || 'caption' === $name ) {
+						self::clear_formatting( $state['open'][ $at ] );
 					}
+					self::sync( $state, $at );
+					return true;
+				}
+				if ( isset( self::words( self::SCOPE_TABLE )[ $here ] ) ) {
+					return false;
 				}
 			}
-			// Closing something that opened inside a place that holds HTML. Like a browser, it also closes
-			// what opened inside it and was left open ("<ul><li>Note</ul>" closes both).
-			if ( $count && 'html' === $kind && ! empty( $state['open'][ $count - 1 ][3][ $name ] ) ) {
-				do {
-					$gone = array_pop( $state['open'][ $count - 1 ][2] );
-					--$state['open'][ $count - 1 ][3][ $gone ];
-				} while ( $gone !== $name );
-			}
-			return;
 		}
-		if ( $token['self'] ) {
-			return;
+		return false;
+	}
+
+	/**
+	 * Opens an SVG, MathML or a place that holds HTML.
+	 *
+	 * @param array  $state From fresh_state().
+	 * @param string $name  Its name.
+	 * @param string $kind  'svg', 'math', or 'html' for a place that holds HTML.
+	 * @return void
+	 */
+	private static function push_entry( &$state, $name, $kind ) {
+		$index = count( $state['open'] );
+		if ( 'html' === $kind ) {
+			$entry             = self::new_place( $name );
+			$state['places'][] = $index;
+		} else {
+			$entry = array(
+				'name' => $name,
+				'kind' => $kind,
+			);
 		}
-		$push = null;
-		if ( 'svg' === $name || 'math' === $name ) {
-			$push = array( $name, $name, array(), array() );
-		} elseif ( 'svg' === $kind && in_array( $name, array( 'foreignobject', 'desc', 'title' ), true ) ) {
-			$push = array( $name, 'html', array(), array() );
-		} elseif ( 'math' === $kind && in_array( $name, array( 'mi', 'mo', 'mn', 'ms', 'mtext' ), true ) ) {
-			$push = array( $name, 'html', array(), array() );
-		}
-		if ( null === $push ) {
-			// Something opened inside a place that holds HTML, so what follows is no longer straight inside the SVG or MathML element until it closes.
-			if ( $count && 'html' === $kind && ! in_array( $name, self::VOID, true ) ) {
-				$state['open'][ $count - 1 ][2][] = $name;
-				$state['open'][ $count - 1 ][3][ $name ] = isset( $state['open'][ $count - 1 ][3][ $name ] ) ? $state['open'][ $count - 1 ][3][ $name ] + 1 : 1;
-			}
-			return;
-		}
-		$state['open'][]         = $push;
-		$state['names'][ $name ] = isset( $state['names'][ $name ] ) ? $state['names'][ $name ] + 1 : 1;
-		if ( 'svg' === $name ) {
+		$state['open'][]           = $entry;
+		$state['names'][ $name ][] = $index;
+		if ( 'svg' === $kind ) {
 			++$state['svg'];
+		}
+	}
+
+	/**
+	 * Closes the open elements from one place in the list to the end.
+	 *
+	 * @param array $state From fresh_state().
+	 * @param int   $from  Where to start.
+	 * @return void
+	 */
+	private static function pop_to( &$state, $from ) {
+		for ( $at = count( $state['open'] ) - 1; $at >= $from; $at-- ) {
+			$gone = array_pop( $state['open'] );
+			array_pop( $state['names'][ $gone['name'] ] );
+			if ( 'svg' === $gone['kind'] ) {
+				--$state['svg'];
+			}
+			if ( 'html' === $gone['kind'] ) {
+				array_pop( $state['places'] );
+				if ( $state['busy'] && $state['busy'][ count( $state['busy'] ) - 1 ] === $at ) {
+					array_pop( $state['busy'] );
+				}
+			}
+		}
+	}
+
+	/**
+	 * Closes the SVG and MathML elements open above the nearest place that holds HTML (or all of them).
+	 *
+	 * @param array $state From fresh_state().
+	 * @return void
+	 */
+	private static function pop_foreign( &$state ) {
+		self::pop_to( $state, $state['places'] ? $state['places'][ count( $state['places'] ) - 1 ] + 1 : 0 );
+	}
+
+	/**
+	 * Notes whether a place that holds HTML has HTML open in it (and whether it is too deep to follow).
+	 *
+	 * @param array $state From fresh_state().
+	 * @param int   $at    Where the place is in the open elements.
+	 * @return void
+	 */
+	private static function sync( &$state, $at ) {
+		$busy = count( $state['busy'] );
+		$last = $busy ? $state['busy'][ $busy - 1 ] : -1;
+		if ( $state['open'][ $at ]['s'] && $last !== $at ) {
+			$state['busy'][] = $at;
+		} elseif ( ! $state['open'][ $at ]['s'] && $last === $at ) {
+			array_pop( $state['busy'] );
+		}
+		if ( $state['open'][ $at ]['over'] ) {
+			$state['bad'] = true;
 		}
 	}
 
@@ -646,22 +948,646 @@ final class Lock {
 	 *
 	 * Inside an SVG or MathML it is read by their rules (true). Inside a place that holds
 	 * HTML it is read by HTML rules (false), except that CDATA still counts straight
-	 * inside the place, where the element round it is the SVG's or MathML's ("mixed").
+	 * inside the place, where the element round it is the SVG's or MathML's ("mixed"; "pending" when
+	 * words before the token would bring formatting back, and then it is not).
 	 *
 	 * @param array $state From fresh_state().
 	 * @return bool|string
 	 */
 	private static function is_foreign( $state ) {
-		$count = count( $state['open'] );
-		if ( 0 === $count ) {
-			return false;
-		}
-		$top = $state['open'][ $count - 1 ];
-		if ( 'html' !== $top[1] ) {
+		$top = $state['open'][ count( $state['open'] ) - 1 ];
+		if ( 'html' !== $top['kind'] ) {
 			return true;
 		}
-		return empty( $top[2] ) ? 'mixed' : false;
+		if ( '' === $top['name'] ) {
+			return false;
+		}
+		if ( ! empty( $top['s'] ) ) {
+			return false;
+		}
+		// Straight inside the place, unless words come first and bring back formatting a browser left open.
+		return $top['f'] && false !== $top['f'][ count( $top['f'] ) - 1 ] ? 'pending' : 'mixed';
 	}
+
+	/**
+	 * Words written inside a place that holds HTML: the formatting a browser left open comes back first.
+	 *
+	 * @param array $place The place.
+	 * @param int   $chars 1 for only spaces, 2 for other words.
+	 * @return void
+	 */
+	private static function words_in( &$place, $chars ) {
+		$inside = $place['s'] ? $place['s'][ count( $place['s'] ) - 1 ][0] : '';
+		if ( 1 === $chars && isset( self::words( 'table|tbody|thead|tfoot|tr' )[ $inside ] ) ) {
+			return;
+		}
+		self::reconstruct( $place );
+	}
+
+	/**
+	 * Opens an HTML element inside a place that holds HTML.
+	 *
+	 * @param array  $place The place.
+	 * @param string $name  The element's name.
+	 * @return int Its number, or 0 when the place is too deep to follow.
+	 */
+	private static function el_push( &$place, $name ) {
+		if ( count( $place['s'] ) >= self::DEPTH ) {
+			// The page itself is not given up on, only not followed any deeper.
+			$place['over'] = ! $place['soft'];
+			return 0;
+		}
+		$id                   = ++$place['id'];
+		$place['s'][]         = array( $name, $id );
+		$place['c'][ $name ]  = ( isset( $place['c'][ $name ] ) ? $place['c'][ $name ] : 0 ) + 1;
+		$place['live'][ $id ] = true;
+		return $id;
+	}
+
+	/**
+	 * Closes the HTML elements from one place in the list to the end.
+	 *
+	 * @param array $place The place.
+	 * @param int   $from  Where to start.
+	 * @return void
+	 */
+	private static function el_pop_to( &$place, $from ) {
+		for ( $at = count( $place['s'] ) - 1; $at >= $from; $at-- ) {
+			$gone = array_pop( $place['s'] );
+			--$place['c'][ $gone[0] ];
+			unset( $place['live'][ $gone[1] ] );
+		}
+	}
+
+	/**
+	 * Where an HTML element is open, looking from the innermost out, unless something a browser's end tags do not reach past is in the way.
+	 *
+	 * @param array  $place  The place.
+	 * @param string $name   The element's name.
+	 * @param string $limits The names that stop the search, with a bar between them.
+	 * @return int Where it is, or -1.
+	 */
+	private static function el_scope( $place, $name, $limits = self::SCOPE ) {
+		if ( empty( $place['c'][ $name ] ) ) {
+			return -1;
+		}
+		$limits = self::words( $limits );
+		for ( $at = count( $place['s'] ) - 1; $at >= 0; $at-- ) {
+			$here = $place['s'][ $at ][0];
+			if ( $here === $name ) {
+				return $at;
+			}
+			if ( isset( $limits[ $here ] ) ) {
+				return -1;
+			}
+		}
+		return -1;
+	}
+
+	/**
+	 * Clears a place's formatting list back to its last marker.
+	 *
+	 * @param array $place The place.
+	 * @return void
+	 */
+	private static function clear_formatting( &$place ) {
+		while ( $place['f'] ) {
+			if ( false === array_pop( $place['f'] ) ) {
+				break;
+			}
+		}
+	}
+
+	/**
+	 * Brings back the formatting elements a browser had to close but still counts as open (a bold left open when its paragraph ended).
+	 *
+	 * @param array $place The place.
+	 * @return void
+	 */
+	private static function reconstruct( &$place ) {
+		$count = count( $place['f'] );
+		if ( 0 === $count ) {
+			return;
+		}
+		$last = $place['f'][ $count - 1 ];
+		if ( false === $last || ! empty( $place['live'][ $last[1] ] ) ) {
+			return;
+		}
+		$from = $count - 1;
+		while ( $from > 0 ) {
+			$before = $place['f'][ $from - 1 ];
+			if ( false === $before || ! empty( $place['live'][ $before[1] ] ) ) {
+				break;
+			}
+			--$from;
+		}
+		for ( $at = $from; $at < $count; $at++ ) {
+			$name              = $place['f'][ $at ][0];
+			$place['f'][ $at ] = array( $name, self::el_push( $place, $name ) );
+		}
+	}
+
+	/**
+	 * Opens a formatting element and notes it in the formatting list (a browser keeps no more than three alike).
+	 *
+	 * @param array  $place The place.
+	 * @param string $name  Its name.
+	 * @return void
+	 */
+	private static function open_formatting( &$place, $name ) {
+		$id    = self::el_push( $place, $name );
+		$alike = array();
+		for ( $at = count( $place['f'] ) - 1; $at >= 0 && false !== $place['f'][ $at ]; $at-- ) {
+			if ( $place['f'][ $at ][0] === $name ) {
+				$alike[] = $at;
+			}
+		}
+		if ( count( $alike ) >= 3 ) {
+			array_splice( $place['f'], $alike[ count( $alike ) - 1 ], 1 );
+		}
+		$place['f'][] = array( $name, $id );
+	}
+
+	/**
+	 * An HTML start tag inside a place that holds HTML, as a browser reads it: what it closes, what it brings back, and what it opens.
+	 *
+	 * @param array  $place The place.
+	 * @param string $name  The tag's name.
+	 * @return void
+	 */
+	private static function html_start( &$place, $name ) {
+		$top = $place['s'] ? $place['s'][ count( $place['s'] ) - 1 ][0] : '';
+		if ( isset( self::words( self::IGNORED_START )[ $name ] ) ) {
+			return;
+		}
+		if ( isset( self::words( self::TABLE_PARTS )[ $name ] ) ) {
+			self::table_start( $place, $name );
+			return;
+		}
+		if ( 'a' === $name ) {
+			// Another link starts, so the one still open is closed first.
+			for ( $at = count( $place['f'] ) - 1; $at >= 0 && false !== $place['f'][ $at ]; $at-- ) {
+				if ( 'a' === $place['f'][ $at ][0] ) {
+					$id = $place['f'][ $at ][1];
+					self::adopt( $place, 'a' );
+					self::drop( $place, $id );
+					break;
+				}
+			}
+		} elseif ( 'button' === $name ) {
+			$at = self::el_scope( $place, 'button' );
+			if ( $at >= 0 ) {
+				self::el_pop_to( $place, $at );
+			}
+		} elseif ( 'nobr' === $name ) {
+			self::reconstruct( $place );
+			if ( self::el_scope( $place, 'nobr' ) >= 0 ) {
+				self::adopt( $place, 'nobr' );
+			}
+		} elseif ( ( 'option' === $name || 'optgroup' === $name ) && 'option' === $top ) {
+			self::el_pop_to( $place, count( $place['s'] ) - 1 );
+		}
+		if ( 'table' === $name ) {
+			$mode = self::table_mode( $place );
+			if ( '' !== $mode && 'cell' !== $mode ) {
+				// A table started in a table (not in one of its cells) closes it first.
+				self::el_pop_to( $place, self::el_near( $place, 'table' ) );
+				if ( 'caption' === $mode ) {
+					self::clear_formatting( $place );
+				}
+			}
+		}
+		if ( ! isset( self::words( self::NO_RECONSTRUCT )[ $name ] ) ) {
+			self::reconstruct( $place );
+		}
+		if ( 'li' === $name ) {
+			self::close_item( $place, array( 'li' ) );
+		} elseif ( 'dd' === $name || 'dt' === $name ) {
+			self::close_item( $place, array( 'dd', 'dt' ) );
+		}
+		if ( isset( self::words( self::CLOSES_P )[ $name ] ) || 'li' === $name || 'dd' === $name || 'dt' === $name ) {
+			$at = self::el_scope( $place, 'p', self::SCOPE_BUTTON );
+			if ( $at >= 0 ) {
+				self::el_pop_to( $place, $at );
+			}
+		}
+		if ( self::is_heading( $name ) && $place['s'] && self::is_heading( $place['s'][ count( $place['s'] ) - 1 ][0] ) ) {
+			self::el_pop_to( $place, count( $place['s'] ) - 1 );
+		}
+		if ( 'form' === $name ) {
+			if ( $place['form'] ) {
+				return;
+			}
+			$place['form'] = true;
+		}
+		if ( isset( self::words( 'rb|rtc|rp|rt' )[ $name ] ) && self::el_scope( $place, 'ruby' ) >= 0 ) {
+			$except = 'rp' === $name || 'rt' === $name ? array( 'rtc' ) : array();
+			while ( $place['s'] ) {
+				$inside = $place['s'][ count( $place['s'] ) - 1 ][0];
+				if ( ! isset( self::words( self::IMPLIED )[ $inside ] ) || in_array( $inside, $except, true ) ) {
+					break;
+				}
+				self::el_pop_to( $place, count( $place['s'] ) - 1 );
+			}
+		}
+		if ( isset( self::words( self::VOID_ALL )[ $name ] ) ) {
+			return;
+		}
+		if ( isset( self::words( self::FORMATTING )[ $name ] ) ) {
+			self::open_formatting( $place, $name );
+			return;
+		}
+		// A marker keeps what is outside from coming back inside (not kept for what is too deep to follow).
+		if ( self::el_push( $place, $name ) && isset( self::words( 'applet|marquee|object|template' )[ $name ] ) ) {
+			$place['f'][] = false;
+		}
+	}
+
+	/**
+	 * Whether a name is one of the six headings.
+	 *
+	 * @param string $name A tag name.
+	 * @return bool
+	 */
+	private static function is_heading( $name ) {
+		return 2 === strlen( $name ) && 'h' === $name[0] && $name[1] >= '1' && $name[1] <= '6';
+	}
+
+	/**
+	 * A list item (or definition) start tag closes the one still open before it, unless another list or block stands between.
+	 *
+	 * @param array    $place The place.
+	 * @param string[] $names What it closes.
+	 * @return void
+	 */
+	private static function close_item( &$place, $names ) {
+		for ( $at = count( $place['s'] ) - 1; $at >= 0; $at-- ) {
+			$here = $place['s'][ $at ][0];
+			if ( in_array( $here, $names, true ) ) {
+				self::el_pop_to( $place, $at );
+				return;
+			}
+			if ( isset( self::words( self::SPECIAL )[ $here ] ) && ! in_array( $here, array( 'address', 'div', 'p' ), true ) ) {
+				return;
+			}
+		}
+	}
+
+	/**
+	 * What a browser is doing with a table part, by what is open: inside a cell, a row, a table body, a caption,
+	 * a column group or just the table. Empty outside a table.
+	 *
+	 * @param array $place The place.
+	 * @return string
+	 */
+	private static function table_mode( $place ) {
+		$modes = array(
+			'td'       => 'cell',
+			'th'       => 'cell',
+			'tr'       => 'row',
+			'tbody'    => 'body',
+			'thead'    => 'body',
+			'tfoot'    => 'body',
+			'caption'  => 'caption',
+			'colgroup' => 'colgroup',
+			'table'    => 'table',
+		);
+		for ( $at = count( $place['s'] ) - 1; $at >= 0; $at-- ) {
+			$here = $place['s'][ $at ][0];
+			if ( isset( $modes[ $here ] ) ) {
+				return $modes[ $here ];
+			}
+			if ( 'template' === $here ) {
+				return '';
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * Where the innermost of some elements is open, looking out from the innermost, unless the table's own limits come first.
+	 *
+	 * @param array  $place The place.
+	 * @param string $names Names with a bar between them.
+	 * @return int Where it is, or -1.
+	 */
+	private static function el_near( $place, $names ) {
+		$names = self::words( $names );
+		for ( $at = count( $place['s'] ) - 1; $at >= 0; $at-- ) {
+			$here = $place['s'][ $at ][0];
+			if ( isset( $names[ $here ] ) ) {
+				return $at;
+			}
+			if ( isset( self::words( self::SCOPE_TABLE )[ $here ] ) ) {
+				return -1;
+			}
+		}
+		return -1;
+	}
+
+	/**
+	 * A table part's start tag, as a browser reads it: it closes what has to be closed first (the cell, row or
+	 * table body it is not in) and opens what has to be open round it (a table body, a row), or does nothing outside a table.
+	 *
+	 * @param array  $place The place.
+	 * @param string $name  The tag's name.
+	 * @return void
+	 */
+	private static function table_start( &$place, $name ) {
+		$cell = 'td' === $name || 'th' === $name;
+		for ( $round = 0; $round < 8; $round++ ) {
+			$mode = self::table_mode( $place );
+			if ( '' === $mode || 'col' === $name ) {
+				return;
+			}
+			if ( 'cell' === $mode ) {
+				$at = self::el_near( $place, 'td|th' );
+				if ( $at < 0 ) {
+					return;
+				}
+				self::el_pop_to( $place, $at );
+				self::clear_formatting( $place );
+			} elseif ( 'row' === $mode ) {
+				if ( $cell ) {
+					self::el_pop_to( $place, self::el_near( $place, 'tr' ) + 1 );
+					if ( self::el_push( $place, $name ) ) {
+						$place['f'][] = false;
+					}
+					return;
+				}
+				$at = self::el_near( $place, 'tr' );
+				if ( $at < 0 ) {
+					return;
+				}
+				self::el_pop_to( $place, $at );
+			} elseif ( 'body' === $mode ) {
+				if ( 'tr' === $name || $cell ) {
+					self::el_pop_to( $place, self::el_near( $place, 'tbody|thead|tfoot' ) + 1 );
+					self::el_push( $place, 'tr' );
+					if ( 'tr' === $name ) {
+						return;
+					}
+					continue;
+				}
+				$at = self::el_near( $place, 'tbody|thead|tfoot' );
+				if ( $at < 0 ) {
+					return;
+				}
+				self::el_pop_to( $place, $at );
+			} elseif ( 'caption' === $mode ) {
+				self::el_pop_to( $place, self::el_near( $place, 'caption' ) );
+				self::clear_formatting( $place );
+			} elseif ( 'colgroup' === $mode ) {
+				self::el_pop_to( $place, self::el_near( $place, 'colgroup' ) );
+			} else {
+				self::el_pop_to( $place, self::el_near( $place, 'table' ) + 1 );
+				if ( 'td' === $name || 'th' === $name || 'tr' === $name ) {
+					self::el_push( $place, 'tbody' );
+					continue;
+				}
+				if ( self::el_push( $place, $name ) && 'caption' === $name ) {
+					$place['f'][] = false;
+				}
+				return;
+			}
+		}
+	}
+
+	/**
+	 * An HTML end tag inside a place that holds HTML, as a browser reads it.
+	 *
+	 * @param array  $place The place.
+	 * @param string $name  The tag's name.
+	 * @return bool Whether it closed something, and everything opened after it.
+	 */
+	private static function html_end( &$place, $name ) {
+		if ( 'p' === $name ) {
+			$at = self::el_scope( $place, 'p', self::SCOPE_BUTTON );
+			if ( $at >= 0 ) {
+				self::el_pop_to( $place, $at );
+			}
+			return $at >= 0;
+		}
+		if ( 'br' === $name ) {
+			self::reconstruct( $place );
+			return false;
+		}
+		if ( isset( self::words( self::BLOCK_END )[ $name ] ) || isset( self::words( 'dd|dt|li|applet|marquee|object' )[ $name ] ) ) {
+			$at = self::el_scope( $place, $name, 'li' === $name ? self::SCOPE_LIST : self::SCOPE );
+			if ( $at < 0 ) {
+				return false;
+			}
+			self::el_pop_to( $place, $at );
+			if ( isset( self::words( 'applet|marquee|object' )[ $name ] ) ) {
+				self::clear_formatting( $place );
+			}
+			return true;
+		}
+		if ( self::is_heading( $name ) ) {
+			for ( $at = count( $place['s'] ) - 1; $at >= 0; $at-- ) {
+				$here = $place['s'][ $at ][0];
+				if ( self::is_heading( $here ) ) {
+					self::el_pop_to( $place, $at );
+					return true;
+				}
+				if ( isset( self::words( self::SCOPE )[ $here ] ) ) {
+					return false;
+				}
+			}
+			return false;
+		}
+		if ( 'form' === $name ) {
+			$place['form'] = false;
+			$at            = self::el_scope( $place, 'form' );
+			if ( $at >= 0 ) {
+				self::drop( $place, $place['s'][ $at ][1] );
+			}
+			return false;
+		}
+		if ( isset( self::words( 'body|html|head|colgroup|frameset' )[ $name ] ) ) {
+			return false;
+		}
+		if ( isset( self::words( self::FORMATTING )[ $name ] ) ) {
+			return self::adopt( $place, $name );
+		}
+		return self::any_other_end( $place, $name );
+	}
+
+	/**
+	 * Any other end tag: it closes the element it names and what is open inside it, unless an element
+	 * that a browser's end tags do not reach past stands in the way, and then it does nothing.
+	 *
+	 * @param array  $place The place.
+	 * @param string $name  The tag's name.
+	 * @return bool Whether it closed something.
+	 */
+	private static function any_other_end( &$place, $name ) {
+		if ( empty( $place['c'][ $name ] ) ) {
+			return false;
+		}
+		for ( $at = count( $place['s'] ) - 1; $at >= 0; $at-- ) {
+			$here = $place['s'][ $at ][0];
+			if ( $here === $name ) {
+				self::el_pop_to( $place, $at );
+				return true;
+			}
+			if ( isset( self::words( self::SPECIAL )[ $here ] ) ) {
+				return false;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Takes an element out of the open elements and the formatting list, wherever it is.
+	 *
+	 * @param array $place The place.
+	 * @param int   $id    Its number.
+	 * @return void
+	 */
+	private static function drop( &$place, $id ) {
+		foreach ( $place['f'] as $at => $entry ) {
+			if ( false !== $entry && $entry[1] === $id ) {
+				array_splice( $place['f'], $at, 1 );
+				break;
+			}
+		}
+		foreach ( $place['s'] as $at => $entry ) {
+			if ( $entry[1] === $id ) {
+				array_splice( $place['s'], $at, 1 );
+				--$place['c'][ $entry[0] ];
+				unset( $place['live'][ $id ] );
+				break;
+			}
+		}
+	}
+
+	/**
+	 * The end tag of a formatting element (bold, italic, a link and the like), as a browser reads it.
+	 *
+	 * When a block is open inside the formatting, the block stays open and the formatting is opened
+	 * again inside it, rather than being closed with it.
+	 *
+	 * @param array  $place The place.
+	 * @param string $name  The tag's name.
+	 * @return bool Whether it closed something, and everything opened after it.
+	 */
+	private static function adopt( &$place, $name ) {
+		for ( $round = 0; $round < 8; $round++ ) {
+			$entry = -1;
+			for ( $at = count( $place['f'] ) - 1; $at >= 0 && false !== $place['f'][ $at ]; $at-- ) {
+				if ( $place['f'][ $at ][0] === $name ) {
+					$entry = $at;
+					break;
+				}
+			}
+			if ( $entry < 0 ) {
+				return $round > 0 || self::any_other_end( $place, $name );
+			}
+			$id  = $place['f'][ $entry ][1];
+			$pos = -1;
+			for ( $at = count( $place['s'] ) - 1; $at >= 0; $at-- ) {
+				if ( $place['s'][ $at ][1] === $id ) {
+					$pos = $at;
+					break;
+				}
+				if ( isset( self::words( self::SCOPE )[ $place['s'][ $at ][0] ] ) ) {
+					break;
+				}
+			}
+			if ( $pos < 0 ) {
+				if ( empty( $place['live'][ $id ] ) ) {
+					array_splice( $place['f'], $entry, 1 );
+				}
+				return $round > 0;
+			}
+			$block = -1;
+			for ( $at = $pos + 1; $at < count( $place['s'] ); $at++ ) {
+				if ( isset( self::words( self::SPECIAL )[ $place['s'][ $at ][0] ] ) ) {
+					$block = $at;
+					break;
+				}
+			}
+			if ( $block < 0 ) {
+				self::el_pop_to( $place, $pos );
+				array_splice( $place['f'], $entry, 1 );
+				return true;
+			}
+			self::move_formatting( $place, $entry, $pos, $block );
+		}
+		return true;
+	}
+
+	/**
+	 * One round of reading a formatting end tag with a block open inside it: what is between them that is not
+	 * formatting closes, the formatting between them is opened again, and the formatting itself is opened again after the block.
+	 *
+	 * @param array $place The place.
+	 * @param int   $entry Where the element is in the formatting list.
+	 * @param int   $pos   Where it is in the open elements.
+	 * @param int   $block Where the block is in the open elements.
+	 * @return void
+	 */
+	private static function move_formatting( &$place, $entry, $pos, $block ) {
+		$name    = $place['s'][ $pos ][0];
+		$old     = $place['s'][ $pos ][1];
+		$counter = 0;
+		$after   = $old;
+		$between = array();
+		for ( $at = $block - 1; $at > $pos; $at-- ) {
+			$node = $place['s'][ $at ];
+			++$counter;
+			$found = -1;
+			foreach ( $place['f'] as $k => $kept ) {
+				if ( false !== $kept && $kept[1] === $node[1] ) {
+					$found = $k;
+					break;
+				}
+			}
+			if ( $found >= 0 && $counter > 3 ) {
+				array_splice( $place['f'], $found, 1 );
+				$found = -1;
+			}
+			unset( $place['live'][ $node[1] ] );
+			if ( $found < 0 ) {
+				continue;
+			}
+			$new                   = ++$place['id'];
+			$place['live'][ $new ] = true;
+			$place['f'][ $found ]  = array( $node[0], $new );
+			$between[ $at ]        = array( $node[0], $new );
+			$after                 = $new;
+		}
+		ksort( $between );
+		$stack   = array_slice( $place['s'], 0, $pos );
+		$stack   = array_merge( $stack, array_values( $between ) );
+		$stack[] = $place['s'][ $block ];
+		$clone   = ++$place['id'];
+		$stack[] = array( $name, $clone );
+		for ( $at = $block + 1; $at < count( $place['s'] ); $at++ ) {
+			$stack[] = $place['s'][ $at ];
+		}
+		unset( $place['live'][ $old ] );
+		$place['live'][ $clone ] = true;
+		$place['s']              = $stack;
+		// Opened again where the last formatting element opened again stands, or where it stood.
+		if ( $after === $old ) {
+			$place['f'][ $entry ] = array( $name, $clone );
+		} else {
+			array_splice( $place['f'], $entry, 1 );
+			foreach ( $place['f'] as $k => $kept ) {
+				if ( false !== $kept && $kept[1] === $after ) {
+					array_splice( $place['f'], $k + 1, 0, array( array( $name, $clone ) ) );
+					break;
+				}
+			}
+		}
+		$place['c'] = array();
+		foreach ( $place['s'] as $kept ) {
+			$place['c'][ $kept[0] ] = ( isset( $place['c'][ $kept[0] ] ) ? $place['c'][ $kept[0] ] : 0 ) + 1;
+		}
+	}
+
 
 	/**
 	 * The tags inside one SVG, in order, as one piece of text.
@@ -682,7 +1608,7 @@ final class Lock {
 	 */
 	private static function svg_tag_names( $svg, $every = false ) {
 		$names  = '';
-		$state  = self::fresh_state();
+		$state  = self::fresh_state( $svg );
 		$inline = array_flip( explode( '|', self::INLINE ) );
 		$pos    = 0;
 		$prev   = null;
@@ -731,7 +1657,7 @@ final class Lock {
 		if ( $run > 0 ) {
 			$names .= self::break_names( $svg, $every, $run, array( $before, $first, $last, null ) );
 		}
-		return self::SVG_INSIDE . $names;
+		return $state['bad'] ? false : self::SVG_INSIDE . $names;
 	}
 
 	/**
@@ -804,7 +1730,7 @@ final class Lock {
 	 *
 	 * @param string      $html    Markup.
 	 * @param int         $from    Where to start looking.
-	 * @param bool|string $foreign True inside an SVG or MathML, "mixed" straight inside a place there that holds HTML (CDATA still counts), false in HTML.
+	 * @param bool|string $foreign True inside an SVG or MathML, "mixed" straight inside a place there that holds HTML (CDATA still counts; "pending" when words before the token bring formatting back, and then it does not), false in HTML.
 	 * @return array|null Null at the end. Otherwise its start, end, where to carry on from (next), its kind, lowercase tag name (null when it is not a tag), whether it closes or closes itself, and whether it is bad.
 	 */
 	private static function next_token( $html, $from, $foreign = false ) {
@@ -813,6 +1739,12 @@ final class Lock {
 		}
 		$start = $found[0][1];
 		$open  = $found[0][0];
+		// Words written before it: 1 when only spaces, 2 for anything else.
+		$gap   = $start - $from;
+		$chars = $gap > 0 ? ( strspn( $html, " \t\n\r\f", $from, $gap ) === $gap ? 1 : 2 ) : 0;
+		if ( 'pending' === $foreign ) {
+			$foreign = $chars ? false : 'mixed';
+		}
 		$kinds = array(
 			'<!--'      => array( '-->', 'comment' ),
 			'<![CDATA[' => array( true === $foreign || 'mixed' === $foreign ? ']]>' : '>', 'cdata' ),
@@ -823,28 +1755,36 @@ final class Lock {
 			$end = strpos( $html, $kinds[ $key ][0], $start + strlen( $open ) );
 			$bad = false === $end;
 			$end = $bad ? $start + strlen( $open ) : $end + strlen( $kinds[ $key ][0] );
+			if ( 'cdata' === $kinds[ $key ][1] && ! $bad && ( true === $foreign || 'mixed' === $foreign ) && $end - $start > 12 ) {
+				// Real CDATA is words.
+				$chars = 2;
+			}
 			return array(
-				'start' => $start,
-				'end'   => $end,
-				'next'  => $end,
-				'kind'  => $kinds[ $key ][1],
-				'name'  => null,
-				'close' => false,
-				'self'  => false,
-				'bad'   => $bad,
+				'start'  => $start,
+				'end'    => $end,
+				'next'   => $end,
+				'kind'   => $kinds[ $key ][1],
+				'name'   => null,
+				'close'  => false,
+				'self'   => false,
+				'bad'    => $bad,
+				'breaks' => false,
+				'chars'  => $chars,
 			);
 		}
 		// A tag runs to its closing bracket, and what a quoted attribute says is not part of the markup.
 		if ( ! preg_match( '#</?([a-z][a-z0-9-]*+)(?:"[^"]*+"|\'[^\']*+\'|[^>"\']++)*+>#iA', $html, $tag, 0, $start ) ) {
 			return array(
-				'start' => $start,
-				'end'   => $start + 1,
-				'next'  => $start + 1,
-				'kind'  => 'tag',
-				'name'  => null,
-				'close' => false,
-				'self'  => false,
-				'bad'   => true,
+				'start'  => $start,
+				'end'    => $start + 1,
+				'next'   => $start + 1,
+				'kind'   => 'tag',
+				'name'   => null,
+				'close'  => false,
+				'self'   => false,
+				'bad'    => true,
+				'breaks' => false,
+				'chars'  => $chars,
 			);
 		}
 		$name  = strtolower( $tag[1] );
@@ -859,15 +1799,32 @@ final class Lock {
 			$next = preg_match( '#</' . $name . '(?=[\s/>])#i', $html, $raw, PREG_OFFSET_CAPTURE, $end ) ? $raw[0][1] : $end;
 		}
 		return array(
-			'start' => $start,
-			'end'   => $end,
-			'next'  => $next,
-			'kind'  => 'tag',
-			'name'  => $name,
-			'close' => $close,
-			'self'  => $self,
-			'bad'   => false,
+			'start'  => $start,
+			'end'    => $end,
+			'next'   => $next,
+			'kind'   => 'tag',
+			'name'   => $name,
+			'close'  => $close,
+			'self'   => $self,
+			'bad'    => false,
+			'breaks' => ! $close && self::breaks_out( $name, $tag[0] ),
+			'chars'  => $chars,
 		);
+	}
+
+	/**
+	 * Whether a start tag starts HTML again inside an SVG or MathML, ending it.
+	 *
+	 * @param string $name The tag's lowercase name.
+	 * @param string $tag  The whole tag.
+	 * @return bool
+	 */
+	private static function breaks_out( $name, $tag ) {
+		if ( isset( self::words( self::BREAKOUT )[ $name ] ) ) {
+			return true;
+		}
+		// A font does when it has a colour, face or size.
+		return 'font' === $name && 1 === preg_match( '#[\s/](?:color|face|size)(?=[\s=/>])#i', (string) preg_replace( '#"[^"]*+"|\'[^\']*+\'#', '', $tag ) );
 	}
 
 	/**
@@ -885,7 +1842,7 @@ final class Lock {
 		$names  = array();
 		$pos    = 0;
 		$marker = '<hr class="bwplbr"';
-		$state = self::fresh_state();
+		$state = self::fresh_state( $html );
 		while ( true ) {
 			$token = self::next_token( $html, $pos, self::is_foreign( $state ) );
 			if ( null === $token ) {
@@ -912,7 +1869,7 @@ final class Lock {
 			// A break standing alone, which as_words() turned into a marked rule, is not the same element as a real rule.
 			$names[] = substr( $html, $token['start'], strlen( $marker ) ) === $marker ? self::STANDALONE_BREAK : ( $token['close'] ? '</' : '<' ) . $token['name'];
 		}
-		return $names;
+		return $state['bad'] ? false : $names;
 	}
 
 	/**
