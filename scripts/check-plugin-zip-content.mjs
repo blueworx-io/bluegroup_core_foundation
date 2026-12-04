@@ -21,7 +21,8 @@ const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
 const entries = Buffer.concat(chunks).toString('utf8').split('\n').map((l) => l.trim()).filter(Boolean);
 
-const result = pluginZipContent({ entries, slug });
+// SHIP_VENDOR=true: the plugin ships its Composer packages under vendor/.
+const result = pluginZipContent({ entries, slug, vendor: process.env.SHIP_VENDOR === 'true' });
 if (!result.ok) {
   console.error(`::error title=Plugin zip would ship files it must not::${result.offenders.length} offending path(s)`);
   console.error(result.message);

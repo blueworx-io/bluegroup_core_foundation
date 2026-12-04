@@ -6,7 +6,8 @@
 #   bash stage-plugin-tree.sh <slug> <dest-dir>
 #
 # EXTRA_EXCLUDES (env, newline-separated) appends project-specific rsync
-# patterns to the shared list next to this script.
+# patterns to the shared list next to this script. SHIP_VENDOR=true keeps the
+# top-level vendor/ (see below).
 #
 # Both the release workflow and the PR workflow stage through here, so what CI
 # inspects on a pull request is the same tree the release actually zips. That is
@@ -21,7 +22,13 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 EXCLUDES="$(mktemp)"
 trap 'rm -f "$EXCLUDES"' EXIT
-cat "$HERE/plugin-zip-excludes.txt" > "$EXCLUDES"
+# SHIP_VENDOR=true (release input composer_install) keeps the top-level vendor/
+# that `composer install --no-dev` just built: the plugin needs it to run.
+if [ "${SHIP_VENDOR:-}" = "true" ]; then
+	grep -vxE $'/vendor\r?' "$HERE/plugin-zip-excludes.txt" > "$EXCLUDES"
+else
+	cat "$HERE/plugin-zip-excludes.txt" > "$EXCLUDES"
+fi
 if [ -n "${EXTRA_EXCLUDES:-}" ]; then
 	printf '%s\n' "$EXTRA_EXCLUDES" >> "$EXCLUDES"
 fi
