@@ -272,6 +272,46 @@ test('pluginZipContent: a shipped name that merely contains a forbidden word is 
   assert.equal(result.ok, true);
 });
 
+// composer_install: a plugin that needs its Composer packages ships vendor/.
+const shippedVendor = [
+  'my-plugin/vendor/autoload.php',
+  'my-plugin/vendor/composer/autoload_real.php',
+  'my-plugin/vendor/woocommerce/action-scheduler/composer.json',
+  'my-plugin/vendor/woocommerce/action-scheduler/action-scheduler.php',
+  'my-plugin/vendor/fakerphp/faker/tests/FakerTest.php',
+];
+
+test('pluginZipContent: vendor/ is refused unless the plugin ships its Composer packages', () => {
+  const result = pluginZipContent({ entries: [...shippable, ...shippedVendor], slug: 'my-plugin' });
+  assert.equal(result.ok, false);
+});
+
+test('pluginZipContent: with vendor, package files inside vendor/ ship', () => {
+  const result = pluginZipContent({ entries: [...shippable, ...shippedVendor], slug: 'my-plugin', vendor: true });
+  assert.equal(result.ok, true, result.message);
+});
+
+test('pluginZipContent: with vendor, secrets and archives inside vendor/ are still refused', () => {
+  for (const entry of [
+    'my-plugin/vendor/acme/lib/.env',
+    'my-plugin/vendor/acme/lib/key.pem',
+    'my-plugin/vendor/acme/lib/.git/config',
+    'my-plugin/vendor/acme/lib/dist.zip',
+  ]) {
+    const result = pluginZipContent({ entries: [...shippable, entry], slug: 'my-plugin', vendor: true });
+    assert.equal(result.ok, false, `${entry} should not be shippable`);
+  }
+});
+
+test('pluginZipContent: with vendor, the plugin\'s own files keep every rule', () => {
+  const result = pluginZipContent({
+    entries: [...shippable, 'my-plugin/composer.json', 'my-plugin/tests/a.php'],
+    slug: 'my-plugin',
+    vendor: true,
+  });
+  assert.equal(result.ok, false);
+});
+
 test('testsExecuted: passes when tests ran, from the stats block', () => {
   const report = { stats: { expected: 12, unexpected: 0, flaky: 0, skipped: 0 } };
   const result = testsExecuted({ report });

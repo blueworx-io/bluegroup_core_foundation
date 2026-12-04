@@ -55,6 +55,19 @@ on:
         description: Ref of the foundation repo to pull the shared check scripts from.
         type: string
         default: main
+      composer_install:
+        description: >-
+          Set true only for a plugin that needs Composer packages to run (it
+          loads vendor/autoload.php). The release then runs
+          `composer install --no-dev` and ships vendor/ in the zip. Leave false
+          when Composer is only used for checking tools such as PHPCS and
+          PHPUnit: vendor/ then stays out of the zip, as before.
+        type: boolean
+        default: false
+      php_version:
+        description: PHP version for `composer install` (only used when composer_install is true).
+        type: string
+        default: '8.1'
 
 jobs:
   release:
@@ -144,13 +157,40 @@ jobs:
             echo "No package.json — skipping install and build."
           fi
 
+      # Only for a plugin that needs Composer packages at run time. --no-dev
+      # leaves out PHPCS, PHPUnit and the like, so only what the plugin loads
+      # ships. Without composer_install, vendor/ is never built here and stays
+      # in the exclude list.
+      - name: Setup PHP (composer_install)
+        if: inputs.composer_install
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ inputs.php_version }}
+          tools: composer
+
+      - name: Install Composer packages (composer_install)
+        if: inputs.composer_install
+        run: |
+          set -euo pipefail
+          if [ ! -f composer.json ]; then
+            echo "::error title=No composer.json::composer_install is true but the repo has no composer.json."
+            exit 1
+          fi
+          composer install --no-dev --prefer-dist --no-interaction --no-progress --optimize-autoloader
+          if [ ! -f vendor/autoload.php ]; then
+            echo "::error title=Composer install incomplete::vendor/autoload.php was not built."
+            exit 1
+          fi
+
       # Staged through the shared script so the exclude list lives in exactly one
       # place — scripts/plugin-zip-excludes.txt — and the tree a pull request was
-      # checked against is the tree this actually zips.
+      # checked against is the tree this actually zips. With composer_install,
+      # vendor/ is kept (SHIP_VENDOR).
       - name: Stage clean plugin tree
         env:
           SLUG: ${{ steps.info.outputs.slug }}
           EXTRA_EXCLUDES: ${{ inputs.exclude_paths }}
+          SHIP_VENDOR: ${{ inputs.composer_install }}
         run: |
           set -euo pipefail
           bash "$RUNNER_TEMP/foundation/scripts/stage-plugin-tree.sh" "$SLUG" "$RUNNER_TEMP/stage" >/dev/null
@@ -185,6 +225,7 @@ jobs:
           ZIP_NAME: ${{ steps.zip.outputs.name }}
           PLUGIN_FILE: ${{ steps.info.outputs.plugin_file }}
           THEME_SLUG: ${{ inputs.theme_slug }}
+          SHIP_VENDOR: ${{ inputs.composer_install }}
         run: |
           set -euo pipefail
           unzip -l "$ZIP_NAME"
@@ -211,6 +252,10 @@ jobs:
             echo "::error title=Update checker missing::$SLUG/plugin-update-checker/plugin-update-checker.php is not in the archive — sites would fatal on update and could never receive another."
             exit 1
           fi
+          if [ "$SHIP_VENDOR" = "true" ] && ! printf '%s\n' "$entries" | grep -qFx "$SLUG/vendor/autoload.php"; then
+            echo "::error title=Composer packages missing::composer_install is true but $SLUG/vendor/autoload.php is not in the archive — the plugin could not load."
+            exit 1
+          fi
           echo "Zip verified: every entry under $SLUG/, main file $main_entry present."
 
       # Shape is not content. The step above proves the archive is well-formed;
@@ -221,6 +266,7 @@ jobs:
           SLUG: ${{ steps.info.outputs.slug }}
           PLUGIN_SLUG: ${{ steps.info.outputs.slug }}
           ZIP_NAME: ${{ steps.zip.outputs.name }}
+          SHIP_VENDOR: ${{ inputs.composer_install }}
         run: |
           set -euo pipefail
           unzip -Z1 "$ZIP_NAME" | node "$RUNNER_TEMP/foundation/scripts/check-plugin-zip-content.mjs"

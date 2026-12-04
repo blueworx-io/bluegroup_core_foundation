@@ -321,6 +321,13 @@ a clean zip, checks the archive nests exactly one level, and publishes it as a
 Release asset. Sites running the vendored Plugin Update Checker install it like
 any other update.
 
+Most plugins use Composer only for checking tools (PHPCS, PHPUnit), so `vendor/`
+never ships. A plugin that needs Composer packages to run (it loads
+`vendor/autoload.php`) adds `composer_install: true`: the release then runs
+`composer install --no-dev` and ships `vendor/`, and fails if
+`vendor/autoload.php` is missing from the zip. The update checker still lives in
+its own `plugin-update-checker/` folder, as for every other plugin.
+
 Full setup — vendoring the library, the paste-in bootstrap, the per-site token,
 and the release checklist — is in
 [`docs/wordpress-auto-updates.md`](docs/wordpress-auto-updates.md).
