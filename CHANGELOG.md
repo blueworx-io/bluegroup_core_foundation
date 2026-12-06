@@ -1,5 +1,10 @@
 # Changelog
 
+## Page lock tests
+
+- No change to the page lock itself, so its version stays 1.0.9. The lock already locks every new page, gives a client only the site's own sections, no code view and the page structure panel open, and hides the add-block button once a page has its layout.
+- New test: a client adds a page from Pages > Add New and all four hold on it, including after a reload.
+
 ## Page lock 1.0.9
 
 - New version number, so it is told apart from any copy of 1.0.8.
