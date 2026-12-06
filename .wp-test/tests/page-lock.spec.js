@@ -247,14 +247,20 @@ test('a client who adds a page from the Add Page screen gets all four: locked, s
   await expect(cp.locator('.blueworx-page-lock')).toContainText('This page is locked');
 
   // 5. Once the page has its sections, the add button is gone and stays gone.
+  const addButton = cp.locator('.editor-document-tools__inserter-toggle, .edit-post-header-toolbar__inserter-toggle');
+  await expect(addButton).toBeVisible();
   await cp.evaluate(() => {
     wp.data.dispatch('core/block-editor').insertBlocks([wp.blocks.createBlock('bwx/section-hero', { heading: 'A section' })]);
     return wp.data.dispatch('core/editor').savePost();
   });
-  const addButton = cp.locator('.editor-document-tools__inserter-toggle, .edit-post-header-toolbar__inserter-toggle');
   await expect(addButton).toBeHidden({ timeout: 15000 });
-  await cp.reload();
-  await cp.waitForFunction(() => window.wp && wp.data && wp.data.select('core/editor').getCurrentPostId());
+
+  // Reopen the same page and wait until it has drawn its saved section and
+  // the lock has applied, so a button that never loaded cannot pass as hidden.
+  await cp.goto(`/wp-admin/post.php?post=${id}&action=edit`);
+  await expect(cp.frameLocator('iframe[name="editor-canvas"]').locator('.bwx-hero__heading').first()).toBeVisible({ timeout: 60000 });
+  await cp.waitForFunction(() => wp.data.select('core/block-editor').getSettings().templateLock === 'all');
+  await expect(cp.locator('.editor-document-tools')).toBeVisible();
   await expect(addButton).toBeHidden();
   expect(errors).toEqual([]);
   await context.close();
