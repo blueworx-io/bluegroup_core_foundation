@@ -260,7 +260,7 @@ test('a client who adds a page from the Add Page screen gets all four: locked, s
   await cp.goto(`/wp-admin/post.php?post=${id}&action=edit`);
   await expect(cp.frameLocator('iframe[name="editor-canvas"]').locator('.bwx-hero__heading').first()).toBeVisible({ timeout: 60000 });
   await cp.waitForFunction(() => wp.data.select('core/block-editor').getSettings().templateLock === 'all');
-  await expect(cp.locator('.editor-document-tools')).toBeVisible();
+  await expect(cp.locator('.editor-document-tools, .edit-post-header-toolbar').first()).toBeVisible();
   await expect(addButton).toBeHidden();
   expect(errors).toEqual([]);
   await context.close();
