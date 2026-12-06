@@ -212,6 +212,54 @@ test('a client is offered only section blocks on an empty page', async ({ page, 
   await context.close();
 });
 
+test('a client who adds a page from the Add Page screen gets all four: locked, sections only, no code view, structure open', async ({ page, browser }) => {
+  const { context, page: cp } = await asClient(browser);
+  const errors = [];
+  cp.on('pageerror', (err) => errors.push(err.message));
+
+  // The real route: Pages > Add New, not a REST call.
+  await cp.goto('/wp-admin/post-new.php?post_type=page');
+  await expect(cp.frameLocator('iframe[name="editor-canvas"]').locator('.editor-styles-wrapper')).toBeVisible({ timeout: 60000 });
+  await cp.waitForFunction(() => window.wp && wp.data && wp.data.select('core/editor').getCurrentPostId());
+  const id = await cp.evaluate(() => wp.data.select('core/editor').getCurrentPostId());
+
+  // 1. Locked from the moment it exists, with no one switching it on.
+  const nonce = await nonceFor(page);
+  const made = await page.request.get(`/wp-json/wp/v2/pages/${id}?context=edit`, { headers: { 'X-WP-Nonce': nonce } });
+  expect((await made.json()).meta[META]).toBe(true);
+
+  const state = await cp.evaluate(() => {
+    const settings = wp.data.select('core/block-editor').getSettings();
+    const listView = wp.data.select('core/editor').isListViewOpened || wp.data.select('core/edit-post').isListViewOpened;
+    return {
+      allowed: settings.allowedBlockTypes,
+      code: wp.data.select('core/editor').getEditorSettings().codeEditingEnabled,
+      listView: listView(),
+    };
+  });
+  // 2. Only the site's own sections.
+  expect(state.allowed).toContain('bwx/section-hero');
+  expect(state.allowed.filter((name) => name.startsWith('core/'))).toEqual([]);
+  // 3. No code view.
+  expect(state.code).toBe(false);
+  // 4. The page structure panel is open.
+  expect(state.listView).toBe(true);
+  await expect(cp.locator('.blueworx-page-lock')).toContainText('This page is locked');
+
+  // 5. Once the page has its sections, the add button is gone and stays gone.
+  await cp.evaluate(() => {
+    wp.data.dispatch('core/block-editor').insertBlocks([wp.blocks.createBlock('bwx/section-hero', { heading: 'A section' })]);
+    return wp.data.dispatch('core/editor').savePost();
+  });
+  const addButton = cp.locator('.editor-document-tools__inserter-toggle, .edit-post-header-toolbar__inserter-toggle');
+  await expect(addButton).toBeHidden({ timeout: 15000 });
+  await cp.reload();
+  await cp.waitForFunction(() => window.wp && wp.data && wp.data.select('core/editor').getCurrentPostId());
+  await expect(addButton).toBeHidden();
+  expect(errors).toEqual([]);
+  await context.close();
+});
+
 test('an administrator gets the normal editor and the lock switch', async ({ page }) => {
   const post = await createPage(page, await nonceFor(page), LAYOUT);
   await openEditor(page, post.id);
