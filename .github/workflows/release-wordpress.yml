@@ -236,23 +236,26 @@ jobs:
             printf '%s\n' "$stray" | sed 's/^/  /'
             exit 1
           fi
+          # Each check reads the list from a here-string, never `printf | grep -q`: grep -q stops at the
+          # first match, printf then fails writing the rest of a long list (vendor/ makes it long), and
+          # pipefail turned that into "missing" for a file that was there.
           main_entry="$SLUG/$(basename "$PLUGIN_FILE")"
-          if ! printf '%s\n' "$entries" | grep -qFx "$main_entry"; then
+          if ! grep -qFx "$main_entry" <<< "$entries"; then
             echo "::error title=Malformed plugin zip::Main plugin file $main_entry is missing from the archive."
             exit 1
           fi
           # WordPress lists a theme without a template as broken.
           if [ -n "$THEME_SLUG" ] \
-            && ! printf '%s\n' "$entries" | grep -qFx "$SLUG/index.php" \
-            && ! printf '%s\n' "$entries" | grep -qFx "$SLUG/templates/index.html"; then
+            && ! grep -qFx "$SLUG/index.php" <<< "$entries" \
+            && ! grep -qFx "$SLUG/templates/index.html" <<< "$entries"; then
             echo "::error title=Malformed theme zip::Neither $SLUG/index.php nor $SLUG/templates/index.html is in the archive — WordPress would list the theme as broken."
             exit 1
           fi
-          if ! printf '%s\n' "$entries" | grep -qFx "$SLUG/plugin-update-checker/plugin-update-checker.php"; then
+          if ! grep -qFx "$SLUG/plugin-update-checker/plugin-update-checker.php" <<< "$entries"; then
             echo "::error title=Update checker missing::$SLUG/plugin-update-checker/plugin-update-checker.php is not in the archive — sites would fatal on update and could never receive another."
             exit 1
           fi
-          if [ "$SHIP_VENDOR" = "true" ] && ! printf '%s\n' "$entries" | grep -qFx "$SLUG/vendor/autoload.php"; then
+          if [ "$SHIP_VENDOR" = "true" ] && ! grep -qFx "$SLUG/vendor/autoload.php" <<< "$entries"; then
             echo "::error title=Composer packages missing::composer_install is true but $SLUG/vendor/autoload.php is not in the archive — the plugin could not load."
             exit 1
           fi
