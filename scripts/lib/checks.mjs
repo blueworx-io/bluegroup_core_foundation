@@ -116,10 +116,19 @@ const FORBIDDEN_FILES = [
   'CLAUDE.md', 'AGENTS.md', '.env', '.env.*', '.npmrc', '*.pem', '*.key', '*.zip',
 ];
 
+// A plugin that ships its Composer packages (release input composer_install)
+// carries third-party code under <slug>/vendor/. Every package there has its own
+// composer.json, and many keep a tests/ folder, so the dev-tooling rules above
+// would fail every such release. Inside vendor/ only secrets and stray archives
+// are refused.
+const VENDOR_FORBIDDEN_SEGMENTS = ['.git'];
+const VENDOR_FORBIDDEN_FILES = ['.env', '.env.*', '.npmrc', '*.pem', '*.key', '*.zip'];
+
 // `entries` are archive-style paths, each expected to start "<slug>/". Passing
 // the zip's own entry list (unzip -Z1) and passing a staged tree's relative
 // paths are the same input, which is why one function serves both callers.
-export function pluginZipContent({ entries, slug }) {
+// `vendor` is true only for a plugin that ships its Composer packages.
+export function pluginZipContent({ entries, slug, vendor = false }) {
   const paths = (entries ?? []).map((e) => String(e).replace(/\/+$/, '')).filter(Boolean);
 
   if (paths.length === 0) {
@@ -135,6 +144,17 @@ export function pluginZipContent({ entries, slug }) {
     const dirs = parts.slice(0, -1);
     const base = parts[parts.length - 1];
     if (!base) continue;
+
+    if (vendor && parts[0] === 'vendor') {
+      const vendorSegment = dirs.find((d) => VENDOR_FORBIDDEN_SEGMENTS.includes(d));
+      if (vendorSegment) {
+        offenders.push(`${p} (inside a "${vendorSegment}" directory)`);
+        continue;
+      }
+      const vendorPattern = VENDOR_FORBIDDEN_FILES.find((f) => globMatches(f, base));
+      if (vendorPattern) offenders.push(`${p} (matches "${vendorPattern}")`);
+      continue;
+    }
 
     const segment = dirs.find((d) => FORBIDDEN_SEGMENTS.includes(d));
     if (segment) {
