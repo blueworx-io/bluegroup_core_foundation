@@ -1,0 +1,91 @@
+name: Theme follows plugin
+
+# Reusable check for BlueWorx WordPress plugins: any work that goes into the
+# plugin must also go into the BlueWorx theme. One way only: theme-only work
+# never has to come back to the plugin, so themes do not call this.
+#
+# Kept apart from ci-wordpress.yml on purpose. It reads the pull request
+# description, so it must re-run when the description is edited, and that
+# should not re-run the whole test suite.
+#
+#   name: Theme follows plugin
+#   on:
+#     pull_request:
+#       types: [opened, edited, synchronize, reopened]
+#   jobs:
+#     theme-follows-plugin:
+#       uses: blueworx-io/bluegroup_core_foundation/.github/workflows/theme-follows-plugin.yml@v1
+#       with:
+#         foundation_ref: v1
+#
+# See docs/theme-follows-plugin.md.
+
+on:
+  workflow_call:
+    inputs:
+      theme_repo:
+        description: owner/repo of the theme the plugin's work must also reach.
+        type: string
+        default: blueworx-io/blueworx_labs_wordpress_theme
+      code_paths:
+        description: Plugin code paths (comma or newline separated). A PR that touches none of them is passed.
+        type: string
+        default: |
+          includes/
+          assets/
+      features_file:
+        description: The feature registry, at the same path in plugin and theme.
+        type: string
+        default: includes/features.php
+      mode:
+        description: error (fail the PR), warn (report only) or off.
+        type: string
+        default: error
+      foundation_ref:
+        description: Foundation ref to take the check script from. Match the ref in `uses:`.
+        type: string
+        default: main
+
+jobs:
+  theme-follows-plugin:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout PR code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch foundation (shared check scripts)
+        env:
+          FOUNDATION_REF: ${{ inputs.foundation_ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/foundation"
+          cd "$RUNNER_TEMP/foundation"
+          git init -q .
+          git remote add origin https://github.com/blueworx-io/bluegroup_core_foundation.git
+          git fetch -q --depth 1 origin "$FOUNDATION_REF"
+          git checkout -q FETCH_HEAD
+
+      - name: Fetch base branch
+        if: github.base_ref != ''
+        run: git fetch --no-tags origin "${{ github.base_ref }}" || true
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Theme follows plugin
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          THEME_REPO: ${{ inputs.theme_repo }}
+          CODE_PATHS: ${{ inputs.code_paths }}
+          FEATURES_FILE: ${{ inputs.features_file }}
+          THEME_FOLLOWS_PLUGIN: ${{ inputs.mode }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node "$RUNNER_TEMP/foundation/scripts/check-theme-follows-plugin.mjs"

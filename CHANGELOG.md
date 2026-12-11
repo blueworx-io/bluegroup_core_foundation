@@ -19,6 +19,11 @@
 - Lists what this does not solve yet, from the Court Pass trial.
 - Pages are locked with the shared page lock after the build (Luke, 11 Dec). This replaces the rule that client pages use only our own section blocks. The lock still needs updating to work with Spectra blocks.
 
+## Theme follows plugin
+
+- New check for BlueWorx plugins: work that goes into the plugin must also go into the BlueWorx theme. A plugin pull request that changes the plugin's code must link the matching theme pull request (`Theme: <link>`) or say why it is not needed (`Theme: not needed - <reason>`). A new feature must be in the theme too. Theme-only work never has to come back to the plugin. See `docs/theme-follows-plugin.md`.
+- New reusable workflow `theme-follows-plugin.yml`, kept apart from the main CI so editing the description re-runs only this check.
+
 ## Page lock tests
 
 - No change to the page lock itself, so its version stays 1.0.9. The lock already locks every new page, gives a client only the site's own sections, no code view and the page structure panel open, and hides the add-block button once a page has its layout.
