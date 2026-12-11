@@ -49,6 +49,7 @@ test('reads the Theme line in its accepted shapes', () => {
   assert.equal(readThemeLine('Theme: later').kind, 'unreadable');
   assert.equal(readThemeLine('No line here'), null);
   assert.equal(readThemeLine(null), null);
+  assert.equal(readThemeLine(`<!--\nTheme: https://github.com/x/y/pull/<number>\n-->\n${themeLink}`).number, 12);
 });
 
 test('reads feature keys from the registry only', () => {

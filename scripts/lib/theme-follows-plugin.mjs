@@ -26,9 +26,10 @@ export function codeFilesChanged(changedFiles, codePaths = DEFAULT_CODE_PATHS) {
 // Reads the "Theme:" line from the pull request description. Two shapes:
 //   Theme: https://github.com/<owner>/<repo>/pull/<n>
 //   Theme: not needed - <reason>
-// Markdown bold around "Theme" and a leading list marker are allowed.
+// Markdown bold around "Theme" and a leading list marker are allowed. Text inside
+// HTML comments (the PR template's hints) is ignored.
 export function readThemeLine(body) {
-  const lines = String(body || '').split(/\r?\n/);
+  const lines = String(body || '').replace(/<!--[\s\S]*?-->/g, '').split(/\r?\n/);
   for (const raw of lines) {
     const line = raw.replace(/^\s*(?:[-*>]\s*)?/, '').replace(/\*\*|__/g, '').trim();
     const match = /^theme\s*:\s*(.*)$/i.exec(line);
