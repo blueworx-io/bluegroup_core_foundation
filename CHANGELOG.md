@@ -5,6 +5,7 @@
 - New recipe: the order to follow for every part of a design (WordPress blocks, then free Spectra, then Spectra Pro, then site CSS, and a new theme block only as a last resort).
 - Site-specific CSS goes in WordPress's Additional CSS, with rules for how it is written and commented. No site JavaScript.
 - Lists what this does not solve yet, from the Court Pass trial.
+- Pages are locked with the shared page lock after the build (Luke, 11 Dec). This replaces the rule that client pages use only our own section blocks. The lock still needs updating to work with Spectra blocks.
 
 ## Page lock tests
 

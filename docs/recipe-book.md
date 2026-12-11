@@ -148,6 +148,20 @@ do it.
 Forms are always SureForms. A feature only one client would ever use goes in
 that client's own plugin, not the theme.
 
+### Lock the page after the build
+
+Decided by Luke, 11 Dec 2026: pages are built in the order above, **then
+locked** with the shared [page lock](../page-lock/). A client can change words,
+images, links and list items, and show or hide a section. They cannot add, move,
+remove or unlock sections, so the design cannot be broken.
+
+This keeps the fast build order and protects the layout. It replaces the
+18 Nov rule that client pages are built only from our own section blocks.
+
+**Not done yet:** the lock was made for our own section blocks and today gives
+a client only the site's own sections. It has to be updated and tested so it
+works on pages built from standard and Spectra blocks.
+
 ### Site CSS
 
 Site-specific CSS lives in WordPress's own **Additional CSS** (Appearance ›
@@ -212,6 +226,8 @@ As of 11 Dec 2026. Strike each one through as it is fixed.
 - **The theme offers two fonts** (heading and body) and six named colours. A
   design that needs a third font (such as a monospace label font) or more named
   colours, tints or gradients needs the theme extended first.
+- **The page lock does not cover Spectra blocks yet.** See "Lock the page
+  after the build" above.
 - **Nobody sees the page through the MCP.** A person checks the result in the
   editor (no "unexpected content" warnings) and on mobile before it is
   published.
