@@ -1,5 +1,9 @@
 # Changelog
 
+## Old BlueWorx plugin changes also go into the theme
+
+- New rule in `CLAUDE.md.template`: any change to the old BlueWorx plugin must also be made in the BlueWorx theme. Theme changes do not have to go back into the plugin.
+
 ## Approved plugins: every BlueWorx plugin
 
 - Any plugin whose folder name starts with `blueworx-` is now approved (`approved_prefixes` in `approved-plugins.json`). The theme's Plugin check still needs updating to read it.
