@@ -1,5 +1,9 @@
 # Changelog
 
+## Approved plugins: every BlueWorx plugin
+
+- Any plugin whose folder name starts with `blueworx-` is now approved (`approved_prefixes` in `approved-plugins.json`). The theme's Plugin check still needs updating to read it.
+
 ## Client Figma files: Cover page
 
 - Every client Figma file now opens with a Cover page, before the seven sections (Luke, 11 Dec). Jess first added it in the WSO file.
