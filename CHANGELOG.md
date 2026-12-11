@@ -1,5 +1,11 @@
 # Changelog
 
+## Recipe Book: building WordPress pages from blocks
+
+- New recipe: the order to follow for every part of a design (WordPress blocks, then free Spectra, then Spectra Pro, then site CSS, and a new theme block only as a last resort).
+- Site-specific CSS goes in WordPress's Additional CSS, with rules for how it is written and commented. No site JavaScript.
+- Lists what this does not solve yet, from the Court Pass trial.
+
 ## Page lock tests
 
 - No change to the page lock itself, so its version stays 1.0.9. The lock already locks every new page, gives a client only the site's own sections, no code view and the page structure panel open, and hides the add-block button once a page has its layout.
