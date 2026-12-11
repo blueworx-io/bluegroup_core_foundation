@@ -394,6 +394,8 @@ _The Team Guidelines doc (the other reference) lives in ClickUp._
 
 [`approved-plugins.json`](approved-plugins.json) is the list of WordPress plugins allowed on BlueWorx theme sites. Each site's Plugin check screen fetches it once a day (from the `v1` tag) and flags any installed plugin that is not on it. Nothing is ever deactivated automatically.
 
+**Every BlueWorx plugin is approved** (Luke, 11 Dec 2026): any plugin whose folder name starts with `blueworx-` counts as approved, without its own entry. This is the `approved_prefixes` part of the file. The theme's Plugin check has to be updated to read it; until then it still flags our own plugins.
+
 To approve a plugin, add it under `plugins` using its folder name as the key (a single-file plugin uses its file name without `.php`), with a `name` and a short `note`, and update `updated`. Sites pick the change up after the `v1` tag moves.
 
 **Merging the list is not enough.** Sites read the file from the `v1` tag, not from

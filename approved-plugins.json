@@ -1,5 +1,8 @@
 {
-  "updated": "2026-11-18",
+  "updated": "2026-12-11",
+  "approved_prefixes": {
+    "blueworx-": "Any plugin of our own (folder name starts with blueworx-) is approved. Luke, 11 Dec 2026."
+  },
   "plugins": {
     "surecart": { "name": "SureCart", "note": "Shop and checkout." },
     "surecookie": { "name": "SureCookie", "note": "Cookie consent." },
