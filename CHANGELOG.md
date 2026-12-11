@@ -1,5 +1,9 @@
 # Changelog
 
+## Client Figma files: Cover page
+
+- Every client Figma file now opens with a Cover page, before the seven sections (Luke, 11 Dec). Jess first added it in the WSO file.
+
 ## Recipe Book: building WordPress pages from blocks
 
 - New recipe: the order to follow for every part of a design (WordPress blocks, then free Spectra, then Spectra Pro, then site CSS, and a new theme block only as a last resort).
