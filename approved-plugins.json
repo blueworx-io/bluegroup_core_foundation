@@ -1,5 +1,11 @@
 {
   "updated": "2026-12-11",
+  "approved_prefixes": {
+    "blueworx-": "Any plugin of our own (folder name starts with blueworx-) is approved. Luke, 11 Dec 2026."
+  },
+  "not_approved": {
+    "blueworx-labs-clubhouse": "Clubhouse V1. Use Clubhouse V2 instead. Stays flagged even though its name starts with blueworx- (Luke, 11 Dec 2026)."
+  },
   "plugins": {
     "surecart": { "name": "SureCart", "note": "Shop and checkout.", "install": "wordpress.org" },
     "surecookie": { "name": "SureCookie", "note": "Cookie consent.", "install": "wordpress.org" },

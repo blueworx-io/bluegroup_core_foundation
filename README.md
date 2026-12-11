@@ -384,6 +384,7 @@ and the release checklist — is in
   starter, headless framework starter)
 - `docs/runner-mode.md` — how these rules apply when the Forge Runner builds a Forge card
   with nobody watching
+- `docs/theme-follows-plugin.md` — the one-way rule that plugin work must also go into the BlueWorx theme, and the check that enforces it
 - `docs/research/` — the research behind standards we've set. `page-editing-standard/`
   is why every page is built from locked section blocks (report, plus the notes behind it)
 
@@ -392,6 +393,8 @@ _The Team Guidelines doc (the other reference) lives in ClickUp._
 ## Approved plugins
 
 [`approved-plugins.json`](approved-plugins.json) is the list of WordPress plugins allowed on BlueWorx theme sites. Each site's Plugin check screen fetches it once a day (from the `v1` tag) and flags any installed plugin that is not on it. Nothing is ever deactivated automatically.
+
+**Every BlueWorx plugin is approved** (Luke, 11 Dec 2026): any plugin whose folder name starts with `blueworx-` counts as approved, without its own entry. This is the `approved_prefixes` part of the file. A plugin listed under `not_approved` stays flagged even when a prefix matches it: Clubhouse V1 (`blueworx-labs-clubhouse`) is there, so it is still flagged. The theme reads both from version 2.33.0.
 
 To approve a plugin, add it under `plugins` using its folder name as the key (a single-file plugin uses its file name without `.php`), with a `name` and a short `note`, and update `updated`. Add `"install": "wordpress.org"` when it is a free plugin from wordpress.org: the Plugin check screen can then install it for a site. Leave it out for paid plugins and our own, which are installed by hand. Sites pick the change up after the `v1` tag moves.
 
