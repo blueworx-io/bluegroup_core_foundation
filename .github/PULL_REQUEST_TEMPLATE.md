@@ -4,6 +4,15 @@
 
 <!-- A short summary of the change and why. -->
 
+## Theme
+
+<!--
+BlueWorx plugins only: work that goes into the plugin must also go into the BlueWorx theme.
+Keep one of these lines below (outside this comment), or delete this section in other projects:
+Theme: https://github.com/blueworx-io/blueworx_labs_wordpress_theme/pull/<number>
+Theme: not needed - <why, in a few words>
+-->
+
 ## Type
 
 - [ ] First build (initial project scaffold)
