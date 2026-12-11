@@ -383,8 +383,8 @@ and the release checklist — is in
   harness guide, and the saved prompts (setup, standalone starter, WordPress plugin
   starter, headless framework starter)
 - `docs/runner-mode.md` — how these rules apply when the Forge Runner builds a Forge card
-- `docs/theme-follows-plugin.md` — the one-way rule that plugin work must also go into the BlueWorx theme, and the check that enforces it
   with nobody watching
+- `docs/theme-follows-plugin.md` — the one-way rule that plugin work must also go into the BlueWorx theme, and the check that enforces it
 - `docs/research/` — the research behind standards we've set. `page-editing-standard/`
   is why every page is built from locked section blocks (report, plus the notes behind it)
 
