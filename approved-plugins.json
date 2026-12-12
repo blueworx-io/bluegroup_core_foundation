@@ -3,12 +3,17 @@
   "approved_prefixes": {
     "blueworx-": "Any plugin of our own (folder name starts with blueworx-) is approved. Luke, 11 Dec 2026."
   },
+  "not_approved": {
+    "blueworx-labs-clubhouse": "Clubhouse V1. Use Clubhouse V2 instead. Stays flagged even though its name starts with blueworx- (Luke, 11 Dec 2026)."
+  },
   "plugins": {
-    "surecart": { "name": "SureCart", "note": "Shop and checkout." },
-    "surecookie": { "name": "SureCookie", "note": "Cookie consent." },
-    "surerank": { "name": "SureRank", "note": "SEO. The standard for every page." },
-    "breeze": { "name": "Breeze", "note": "Page cache." },
-    "latepoint": { "name": "LatePoint", "note": "Bookings." },
-    "blueworx-clubhouse-v2": { "name": "Clubhouse V2", "note": "Built for the BlueWorx theme. Clubhouse V1 (blueworx-labs-clubhouse) is deliberately not listed, so a V1 install on a theme site is flagged." }
+    "surecart": { "name": "SureCart", "note": "Shop and checkout.", "install": "wordpress.org" },
+    "surecookie": { "name": "SureCookie", "note": "Cookie consent.", "install": "wordpress.org" },
+    "surerank": { "name": "SureRank", "note": "SEO. The standard for every page.", "install": "wordpress.org" },
+    "breeze": { "name": "Breeze", "note": "Page cache.", "install": "wordpress.org" },
+    "latepoint": { "name": "LatePoint", "note": "Bookings.", "install": "wordpress.org" },
+    "blueworx-clubhouse-v2": { "name": "Clubhouse V2", "note": "Built for the BlueWorx theme. Clubhouse V1 (blueworx-labs-clubhouse) is deliberately not listed, so a V1 install on a theme site is flagged." },
+    "sureforms": { "name": "SureForms", "note": "Forms. The standard for every page form.", "install": "wordpress.org" },
+    "object-cache-pro": { "name": "Object Cache Pro", "note": "Object cache." }
   }
 }

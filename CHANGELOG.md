@@ -5,6 +5,12 @@
 - New `docs/research/wordpress-7-2-readiness.md`: the BlueWorx theme and the BlueWorx Labs plugin both pass their tests on WordPress 7.2. Nothing broke.
 - New `docs/research/api-key-storage.md`: WordPress's Secrets API isn't in 7.2 and is now aimed at 7.3. Covers how we store keys today and a standard we can use now that moves to WordPress's version later. Needs Luke's decisions.
 
+## Approved plugins: SureForms, Object Cache Pro, and which ones a site can install
+
+- SureForms and Object Cache Pro are now approved.
+- Free plugins from wordpress.org are marked so, and the theme's Plugin check can install them for a site. Paid plugins and our own are installed by hand.
+- Clubhouse V1 is listed as not approved, so it stays flagged even though every `blueworx-` plugin is now approved.
+
 ## Old BlueWorx plugin changes also go into the theme
 
 - New rule in `CLAUDE.md.template`: any change to the old BlueWorx plugin must also be made in the BlueWorx theme. Theme changes do not have to go back into the plugin.
