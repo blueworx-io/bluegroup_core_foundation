@@ -1,5 +1,9 @@
 # Changelog
 
+## Test sites stay on the WordPress version they were made with
+
+- The local test site no longer updates WordPress on its own. A site made with `--wp-version 7.1` used to turn itself into 7.2 within the hour, so a 7.1 comparison was really 7.2. Existing test sites pick this up the next time they are started.
+
 ## Approved plugins: SureForms, Object Cache Pro, and which ones a site can install
 
 - SureForms and Object Cache Pro are now approved.
