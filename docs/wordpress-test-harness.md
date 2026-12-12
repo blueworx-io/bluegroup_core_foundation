@@ -68,6 +68,11 @@ well: that is where the block editor's next changes, React 19 among them, are
 turned on first. In CI the same two settings are `wordpress_version: 7.2-RC1` and
 `gutenberg: true`; leave them out and nothing changes.
 
+A test site never updates WordPress itself, so a site made with `7.1` stays on
+`7.1`. Before this, a new install updated itself to the next major release
+within the hour, and a comparison between two versions could quietly be 7.2
+against 7.2.
+
 ## Testing a theme
 
 ```bash
