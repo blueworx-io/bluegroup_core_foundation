@@ -1,5 +1,10 @@
 # Changelog
 
+## Approved plugins: Spectra Blocks and Spectra Blocks Pro
+
+- Spectra Blocks is approved, and sites can install it from the Plugin check screen. Spectra Blocks Pro is approved too, installed by hand.
+- The old Spectra, now called Spectra Legacy, is not approved, so sites still using it are flagged.
+
 ## Research: WordPress 7.2 and storing API keys
 
 - New `docs/research/wordpress-7-2-readiness.md`: the BlueWorx theme and the BlueWorx Labs plugin both pass their tests on WordPress 7.2. Nothing broke.

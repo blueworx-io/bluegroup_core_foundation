@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-11",
+  "updated": "2026-12-13",
   "approved_prefixes": {
     "blueworx-": "Any plugin of our own (folder name starts with blueworx-) is approved. Luke, 11 Dec 2026."
   },
@@ -14,6 +14,8 @@
     "latepoint": { "name": "LatePoint", "note": "Bookings.", "install": "wordpress.org" },
     "blueworx-clubhouse-v2": { "name": "Clubhouse V2", "note": "Built for the BlueWorx theme. Clubhouse V1 (blueworx-labs-clubhouse) is deliberately not listed, so a V1 install on a theme site is flagged." },
     "sureforms": { "name": "SureForms", "note": "Forms. The standard for every page form.", "install": "wordpress.org" },
-    "object-cache-pro": { "name": "Object Cache Pro", "note": "Object cache." }
+    "object-cache-pro": { "name": "Object Cache Pro", "note": "Object cache." },
+    "spectra-blocks": { "name": "Spectra Blocks", "note": "Page-building blocks. The new Spectra; the old one, Spectra Legacy (ultimate-addons-for-gutenberg), is not approved. Luke, 13 Dec 2026.", "install": "wordpress.org" },
+    "spectra-blocks-pro": { "name": "Spectra Blocks Pro", "note": "Paid add-on to Spectra Blocks. Installed by hand. Luke, 13 Dec 2026." }
   }
 }
