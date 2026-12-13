@@ -2749,7 +2749,7 @@ function SettingsScreen() {
   })), /*#__PURE__*/React.createElement(__ds_scope.Field, {
     label: "Secret key",
     htmlFor: "sk",
-    help: "Stored encrypted in the options table."
+    help: "Only the last 4 characters are ever shown again. On live sites, set it in wp-config.php instead."
   }, /*#__PURE__*/React.createElement(__ds_scope.Input, {
     id: "sk",
     mono: true,
