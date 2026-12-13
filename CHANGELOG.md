@@ -1,5 +1,9 @@
 # Changelog
 
+## Design system: example settings screen no longer says keys are encrypted
+
+- The example secret key field said keys are "stored encrypted", which isn't true of anything we build. It now says only the last 4 characters are shown again, and that live sites should set the key in wp-config.php.
+
 ## Approved plugins: Spectra Blocks and Spectra Blocks Pro
 
 - Spectra Blocks is approved, and sites can install it from the Plugin check screen. Spectra Blocks Pro is approved too, installed by hand.
