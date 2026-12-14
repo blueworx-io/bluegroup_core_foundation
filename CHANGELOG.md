@@ -1,5 +1,9 @@
 # Changelog
 
+## Research: paid plugin licences
+
+- New `docs/research/plugin-licences.md`: how Spectra Pro, SureForms Pro, SureRank Pro, SureCart and Object Cache Pro licences work across ClubHouse, client sites and staging copies. Recommends one way of working and lists what Luke has to decide. No code changed.
+
 ## Design system: example settings screen no longer says keys are encrypted
 
 - The example secret key field said keys are "stored encrypted", which isn't true of anything we build. It now says only the last 4 characters are shown again, and that live sites should set the key in wp-config.php.
