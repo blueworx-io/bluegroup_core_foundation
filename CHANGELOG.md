@@ -1,5 +1,11 @@
 # Changelog
 
+## Design system 1.4.0: matches the Spectra and SureForms admin look
+
+- The admin design system now looks like the Spectra, SureForms and SureRank admin screens, so BlueWorx screens sit in the same family. Neutral greys, 14px text, 40px buttons and inputs with a 6px corner, a bigger toggle, sentence-case labels, badges and table headers, tabs as a 56px sub header and a flat 240px side menu. The BlueWorx indigo, ink and fonts stay.
+- Every existing class name still works. Plugins pick the new look up when they copy the new stylesheet.
+- New `docs/research/admin-look-spectra-sureforms.md` has the measurements and side-by-side screenshots.
+
 ## Design system: example settings screen no longer says keys are encrypted
 
 - The example secret key field said keys are "stored encrypted", which isn't true of anything we build. It now says only the last 4 characters are shown again, and that live sites should set the key in wp-config.php.
