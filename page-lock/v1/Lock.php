@@ -129,8 +129,9 @@ final class Lock {
 	);
 
 	/**
-	 * What each part of a list item may hold, each block at most once: the item's own icon and container, the words,
-	 * and a list inside. Anything else in an item, or a second of any part, is layout, so the list is then fixed like the rest of the page.
+	 * What each part of a list item may hold, each block at most once (lines of words may repeat): the item's own icon
+	 * and container, the words, and a list inside. Anything else in an item, or a second of any part, is layout, so the
+	 * list is then fixed like the rest of the page. An item or part not named here may hold only words.
 	 * The `blueworx_page_lock_list_item_parts` filter changes it.
 	 */
 	const ITEM_PARTS = array(
@@ -140,6 +141,22 @@ final class Lock {
 		'spectra/container'       => array( 'spectra/content', 'spectra/list' ),
 		'spectra/content'         => array(),
 		'uagb/icon-list-child'    => array(),
+	);
+
+	/** Parts of a list item that are lines of words: pressing Enter adds another, so an item may hold more than one. */
+	const LINES = array( 'spectra/content' );
+
+	/**
+	 * The settings a part may have and still be the plain wrapper Spectra puts in every new item. A part with any other
+	 * setting (a colour, a border, padding, a class of its own) is a styled card, and so is layout.
+	 */
+	const WRAPPER_SETTINGS = array(
+		'spectra/container' => array(
+			'variationSelected' => array( true, false ),
+			'htmlTag'           => array( 'div' ),
+			'layout'            => array( array( 'type' => 'default' ) ),
+			'className'         => array( 'spectra-no-padding spectra-no-width spectra-no-block-gap spectra-no-position' ),
+		),
 	);
 
 	/** A block's opening or closing comment, as WordPress's own parser reads it. */
@@ -157,7 +174,7 @@ final class Lock {
 	 *
 	 * @var string
 	 */
-	private static $version = '1.1.2';
+	private static $version = '1.1.3';
 
 	/**
 	 * True while the lock writes its own flag, so its own guard lets it through.
@@ -453,18 +470,60 @@ final class Lock {
 	 * @return bool
 	 */
 	private static function plain_part( $node ) {
-		$parts = (array) apply_filters( 'blueworx_page_lock_list_item_parts', self::ITEM_PARTS );
-		if ( ! isset( $parts[ $node['name'] ] ) ) {
-			return false;
-		}
-		$seen = array();
-		foreach ( $node['children'] as $child ) {
-			$holder = self::is_list( $child['name'] ) || ! empty( $parts[ $child['name'] ] );
-			if ( ! in_array( $child['name'], (array) $parts[ $node['name'] ], true ) || ( $holder && isset( $seen[ $child['name'] ] ) ) ) {
+		foreach ( self::parts_of( $node ) as $i => $part ) {
+			$child = $node['children'][ $i ];
+			if ( ! $part || ( self::is_list( $child['name'] ) ? ! self::plain( $child ) : ! self::plain_part( $child ) ) ) {
 				return false;
 			}
-			$seen[ $child['name'] ] = true;
-			if ( self::is_list( $child['name'] ) ? ! self::plain( $child ) : ! self::plain_part( $child ) ) {
+		}
+		return true;
+	}
+
+	/**
+	 * Which children of a list item, or of a part of one, are parts it may hold.
+	 *
+	 * Each part comes once, but for lines of words, and a part Spectra gives every
+	 * new item counts only while it has the settings it came with. A child that is
+	 * not a part is layout.
+	 *
+	 * @param array $node Block from read(): an item, or a part of one.
+	 * @return bool[] By child's place: whether it is a part.
+	 */
+	private static function parts_of( $node ) {
+		$parts = (array) apply_filters( 'blueworx_page_lock_list_item_parts', self::ITEM_PARTS );
+		$may   = isset( $parts[ $node['name'] ] ) ? (array) $parts[ $node['name'] ] : array();
+		$seen  = array();
+		$out   = array();
+		foreach ( $node['children'] as $i => $child ) {
+			$name      = $child['name'];
+			$out[ $i ] = in_array( $name, $may, true ) && ( ! isset( $seen[ $name ] ) || in_array( $name, self::LINES, true ) ) && self::unstyled( $child );
+			if ( $out[ $i ] ) {
+				$seen[ $name ] = true;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Whether a part has only the settings Spectra gives it in a new item.
+	 *
+	 * @param array $node Block from read().
+	 * @return bool
+	 */
+	private static function unstyled( $node ) {
+		if ( ! isset( self::WRAPPER_SETTINGS[ $node['name'] ] ) || '' === $node['attrs'] ) {
+			return true;
+		}
+		$allowed  = self::WRAPPER_SETTINGS[ $node['name'] ];
+		$settings = json_decode( $node['attrs'], true );
+		if ( ! is_array( $settings ) ) {
+			return false;
+		}
+		foreach ( $settings as $key => $value ) {
+			if ( 'metadata' === $key ) {
+				continue;
+			}
+			if ( ! isset( $allowed[ $key ] ) || ! in_array( self::sorted( $value ), array_map( array( self::class, 'sorted' ), $allowed[ $key ] ), true ) ) {
 				return false;
 			}
 		}
@@ -2104,18 +2163,27 @@ final class Lock {
 				return true;
 			}
 		}
-		// A list that holds layout: a button may not trade places with another, even in another item.
+		// A list that holds layout: a button or card may not trade places with another, even in another item.
+		// One whose id says it is where it was is in place, whatever its words now are.
 		if ( $listed ) {
 			$old = array();
 			$new = array();
-			self::layout_in( $was, $old );
-			self::layout_in( $now, $new );
+			self::layout_in( $was, $old, $path );
+			self::layout_in( $now, $new, $path );
+			// A wrapper given settings of its own has become a card, or the other way round.
+			if ( array_keys( $old ) !== array_keys( $new ) ) {
+				return true;
+			}
 			$slots = array();
-			foreach ( $new as $i => $node ) {
-				$slots[ $node['name'] ][] = $i;
+			foreach ( $new as $here => $node ) {
+				$id = self::id_of( $node );
+				if ( '' !== $id && $id === (string) $here && self::has_id( $page, $id ) && self::id_of( $old[ $here ] ) !== $id ) {
+					continue;
+				}
+				$slots[ $node['name'] ][] = $here;
 			}
 			foreach ( $slots as $same ) {
-				if ( count( $old ) === count( $new ) && self::trades_places( array( 'children' => $old ), array( 'children' => $new ), $same ) ) {
+				if ( self::trades_places( array( 'children' => $old ), array( 'children' => $new ), $same ) ) {
 					return true;
 				}
 			}
@@ -2124,27 +2192,30 @@ final class Lock {
 	}
 
 	/**
-	 * Every block of layout inside a list, at any depth: not its items or what
-	 * they bring with them, and not a list of plain items inside it.
+	 * Every block of layout inside a list, at any depth, by its id: not its items
+	 * or the parts they bring with them, and not a list of plain items.
 	 *
 	 * @param array   $node Block from read().
-	 * @param array[] $out  Filled with blocks.
+	 * @param array[] $out  Filled with id => block.
+	 * @param string  $path Id of the block.
+	 * @param bool    $part Whether the block is an item of a list or a part of one.
 	 * @return void
 	 */
-	private static function layout_in( $node, &$out ) {
-		$items = array();
-		foreach ( self::lists() as $mine ) {
-			$items = array_merge( $items, $mine );
-		}
-		$parts = (array) apply_filters( 'blueworx_page_lock_list_item_parts', self::ITEM_PARTS );
-		foreach ( $node['children'] as $child ) {
-			if ( self::plain( $child ) ) {
+	private static function layout_in( $node, &$out, $path, $part = false ) {
+		$parts = $part ? self::parts_of( $node ) : array();
+		foreach ( $node['children'] as $i => $child ) {
+			$here = '' === $path ? (string) $i : $path . '.' . $i;
+			if ( self::is_list( $child['name'] ) ) {
+				if ( ! self::plain( $child ) ) {
+					self::layout_in( $child, $out, $here );
+				}
 				continue;
 			}
-			if ( ! in_array( $child['name'], $items, true ) && ! isset( $parts[ $child['name'] ] ) && ! self::is_list( $child['name'] ) ) {
-				$out[] = $child;
+			$inside = self::is_list( $node['name'] ) ? self::is_item( $node['name'], $child['name'] ) : ! empty( $parts[ $i ] );
+			if ( ! $inside ) {
+				$out[ $here ] = $child;
 			}
-			self::layout_in( $child, $out );
+			self::layout_in( $child, $out, $here, $inside );
 		}
 	}
 
@@ -2189,13 +2260,15 @@ final class Lock {
 	 * @return string
 	 */
 	private static function fingerprint( $node ) {
+		// A list of plain items is words, so what it holds says nothing about which block holds it.
+		$plain = self::plain( $node );
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- compared here and thrown away.
 		return serialize(
 			array(
 				$node['name'],
 				self::sorted( (array) json_decode( self::unmark( $node['attrs'] ), true ) ),
-				array_map( 'trim', $node['html'] ),
-				array_map( array( self::class, 'fingerprint' ), $node['children'] ),
+				$plain ? array() : array_map( 'trim', $node['html'] ),
+				$plain ? array() : array_map( array( self::class, 'fingerprint' ), $node['children'] ),
 			)
 		);
 	}

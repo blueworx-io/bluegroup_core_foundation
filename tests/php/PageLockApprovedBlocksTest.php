@@ -350,7 +350,93 @@ final class PageLockApprovedBlocksTest extends TestCase {
 		$two   = str_replace( '</div><!-- /wp:spectra/container -->', $extra . '</div><!-- /wp:spectra/container -->', $page );
 		$this->assertFalse( Lock::refuses( $page, $two ) );
 		$this->assertFalse( Lock::refuses( $two, $page ) );
-		$this->assertFalse( Lock::refuses( $two, str_replace( self::SPECTRA_ITEM_ONE, self::SPECTRA_ITEM_ONE . self::SPECTRA_ITEM_TWO, $two ) ) );
+		// A new item added to a list whose item already holds two lines.
+		$more = str_replace( '</ul>', self::SPECTRA_ITEM_TWO . '</ul>', $two );
+		$this->assertNotSame( $two, $more );
+		$this->assertFalse( Lock::refuses( $two, $more ) );
+	}
+
+	/** A Spectra list item whose container carries settings of its own. */
+	private function spectra_item( string $text, string $settings = '', string $extra = '' ): string {
+		$settings = '' === $settings ? '' : ' ' . $settings;
+		return '<!-- wp:spectra/list-child-item --><li><!-- wp:spectra/list-child-icon /--><!-- wp:spectra/container' . $settings . ' --><div><!-- wp:spectra/content {"text":"' . $text . '"} --><span>' . $text . '</span><!-- /wp:spectra/content --></div><!-- /wp:spectra/container -->' . $extra . '</li><!-- /wp:spectra/list-child-item -->';
+	}
+
+	private function spectra_list( string $items ): string {
+		return '<!-- wp:spectra/list --><ul>' . $items . '</ul><!-- /wp:spectra/list -->';
+	}
+
+	public function test_the_plain_wrapper_spectra_gives_a_new_item_keeps_the_list_free(): void {
+		$converted = '{"variationSelected":true,"htmlTag":"div","layout":{"type":"default"},"className":"spectra-no-padding spectra-no-width spectra-no-block-gap spectra-no-position"}';
+		foreach ( array( '', '{"variationSelected":true}', $converted ) as $settings ) {
+			$page = $this->spectra_list( $this->spectra_item( 'One', $settings ) . $this->spectra_item( 'Two', $settings ) );
+			$this->assertFalse( Lock::refuses( $page, $this->spectra_list( $this->spectra_item( 'One', $settings ) ) ), $settings );
+		}
+	}
+
+	public function test_a_styled_card_as_an_items_only_container_cannot_be_removed(): void {
+		foreach ( array( '{"backgroundColor":"accent"}', '{"style":{"spacing":{"padding":"20px"}}}', '{"variationSelected":true,"className":"my-card"}', '{"htmlTag":"a","linkURL":"/x"}' ) as $settings ) {
+			$card = $this->spectra_item( 'Card', $settings );
+			$page = $this->spectra_list( $this->spectra_item( 'One' ) . $card );
+			$this->assertTrue( Lock::refuses( $page, $this->spectra_list( $this->spectra_item( 'One' ) ) ), $settings );
+			// Its words can still change.
+			$this->assertFalse( Lock::refuses( $page, str_replace( 'Card', 'New', $page ) ), $settings );
+		}
+	}
+
+	public function test_spectra_cards_cannot_trade_places_with_their_items(): void {
+		$card = function ( $text ) {
+			return '<!-- wp:spectra/container {"backgroundColor":"accent"} --><div><!-- wp:spectra/content {"text":"' . $text . '"} --><span>' . $text . '</span><!-- /wp:spectra/content --></div><!-- /wp:spectra/container -->';
+		};
+		$one  = $this->spectra_item( 'One', '', $card( 'Card A' ) );
+		$two  = $this->spectra_item( 'Two', '', $card( 'Card B' ) );
+		$page = $this->spectra_list( $one . $two );
+		$this->assertTrue( Lock::refuses( $page, $this->spectra_list( $two . $one ) ) );
+		$this->assertFalse( Lock::refuses( $page, str_replace( 'Card A', 'Card C', $page ) ) );
+	}
+
+	public function test_a_site_naming_only_its_list_and_items_can_change_the_items(): void {
+		$GLOBALS['bwpe_stub']['filters']['blueworx_page_lock_list_blocks'] = [ 'core/list', 'bwx/faq' ];
+		$GLOBALS['bwpe_stub']['filters']['blueworx_page_lock_list_items']  = [ 'bwx/faq' => [ 'bwx/faq-item' ] ];
+		$page = '<!-- wp:bwx/faq --><div><!-- wp:bwx/faq-item /--></div><!-- /wp:bwx/faq -->';
+		$more = '<!-- wp:bwx/faq --><div><!-- wp:bwx/faq-item /--><!-- wp:bwx/faq-item /--></div><!-- /wp:bwx/faq -->';
+		$this->assertFalse( Lock::refuses( $page, $more ) );
+		// An item with no parts named still may not hold a block.
+		$this->assertTrue( Lock::refuses( $page, '<!-- wp:bwx/faq --><div><!-- wp:bwx/faq-item --><!-- wp:button /--><!-- /wp:bwx/faq-item --></div><!-- /wp:bwx/faq -->' ) );
+	}
+
+	public function test_button_words_and_links_can_change_in_place_when_ids_say_so(): void {
+		$before = $this->buttons_in_items( 'a', 'b' );
+		$this->assertFalse( Lock::refuses( $before, Lock::with_ids( $this->buttons_in_items( 'b', 'a' ) ) ) );
+		// The same buttons carried, with their ids, to each other's place.
+		$read = Lock::with_ids( $before );
+		preg_match_all( '#<!-- wp:button .*?<!-- /wp:button -->#', $read, $found );
+		$this->assertCount( 2, $found[0] );
+		$moved = str_replace( array( $found[0][0], $found[0][1] ), array( 'FIRST', 'SECOND' ), $read );
+		$moved = str_replace( array( 'FIRST', 'SECOND' ), array( $found[0][1], $found[0][0] ), $moved );
+		$this->assertTrue( Lock::refuses( $before, $moved ) );
+	}
+
+	public function test_plain_lists_inside_layout_in_an_item_can_trade_their_entries(): void {
+		$item = function ( $text ) {
+			return '<!-- wp:list-item --><li>' . $text . '</li><!-- /wp:list-item -->';
+		};
+		$list = function ( $items ) {
+			return '<!-- wp:list --><ul>' . $items . '</ul><!-- /wp:list -->';
+		};
+		$page = function ( $a, $b ) use ( $list ) {
+			$group = function ( $inner ) {
+				return '<!-- wp:group --><div class="wp-block-group">' . $inner . '</div><!-- /wp:group -->';
+			};
+			return $list( '<!-- wp:list-item --><li>Same' . $group( $list( $a ) ) . '</li><!-- /wp:list-item --><!-- wp:list-item --><li>Same' . $group( $list( $b ) ) . '</li><!-- /wp:list-item -->' );
+		};
+		$this->assertFalse( Lock::refuses( $page( $item( 'x' ), $item( 'y' ) ), $page( $item( 'y' ), $item( 'x' ) ) ) );
+	}
+
+	public function test_a_spectra_item_keeps_one_marker(): void {
+		$page = $this->spectra_list( $this->spectra_item( 'One' ) );
+		$two  = str_replace( '<!-- wp:spectra/list-child-icon /-->', '<!-- wp:spectra/list-child-icon /--><!-- wp:spectra/list-child-icon /-->', $page );
+		$this->assertTrue( Lock::refuses( $page, $two ) );
 	}
 
 	/** Two items holding a button each, with their words in place. */
