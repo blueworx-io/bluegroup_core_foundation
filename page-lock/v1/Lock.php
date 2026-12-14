@@ -17,11 +17,17 @@
  * A page with no blocks yet has no shape to keep, so its first layout can be
  * saved once. After that the shape is fixed.
  *
+ * Spectra blocks are also kept as built. Someone who may not change the page
+ * can change a Spectra block's words, links, images and what is shown or hidden,
+ * but any other setting (colours, spacing, fonts, layout) has to come back as it
+ * went out. A setting is style unless it is on the list of content settings, so
+ * a setting nobody thought of is kept as built rather than let through.
+ *
  * In the block editor, someone who may not change a locked page also gets:
  * only the site's own section blocks, no code editor, no add-block button
- * once the page has a layout, and the page structure panel open. That is a
- * courtesy so they are not offered controls that would fail; the server check
- * is the guarantee.
+ * once the page has a layout, the page structure panel open, and no style
+ * controls on a Spectra block. That is a courtesy so they are not offered
+ * controls that would fail; the server check is the guarantee.
  *
  * @package BlueworxPageLock
  */
@@ -108,6 +114,90 @@ final class Lock {
 	/** Hides the add-block button, which stays on screen, greyed out, when the editor is locked. */
 	const NO_ADD_BUTTON = '.editor-document-tools__inserter-toggle,.edit-post-header-toolbar__inserter-toggle{display:none!important}';
 
+	/**
+	 * The settings of a Spectra block that are not style: its words, links,
+	 * images, accessibility text, what is shown or hidden, and what the editor
+	 * notes while someone works. Everything else on a Spectra block is style.
+	 * Sites add their own through the blueworx_page_lock_content_attributes filter.
+	 */
+	const CONTENT = array(
+		// Words.
+		'text',
+		'content',
+		'title',
+		'description',
+		'label',
+		'caption',
+		'heading',
+		'prefix',
+		'suffix',
+		'number',
+		'startNumber',
+		'endNumber',
+		'totalNumber',
+		'address',
+		'placeholder',
+		'dayLabel',
+		'daysLabel',
+		'hourLabel',
+		'hoursLabel',
+		'minuteLabel',
+		'minutesLabel',
+		'secondLabel',
+		'secondsLabel',
+		'paginationPrevLabel',
+		'paginationNextLabel',
+		'paginationButtonText',
+		'paginationLoadingText',
+		// Links.
+		'link',
+		'linkURL',
+		'linkRel',
+		'linkTarget',
+		'url',
+		'target',
+		'rel',
+		// Images and the words that describe them.
+		'alt',
+		'id',
+		'mediaId',
+		'accessibilityLabel',
+		'ariaLabel',
+		'hoverIconAriaLabel',
+		// Show and hide.
+		'show',
+		'responsiveConditions',
+		'UAGHideDesktop',
+		'UAGHideTab',
+		'UAGHideMob',
+		'UAGResponsiveConditions',
+		'metadata',
+		// What the editor notes while someone works, and a block's own name for itself.
+		'isPreview',
+		'isActiveInEditor',
+		'isVisible',
+		'isOpen',
+		'currentTab',
+		'activeAccordion',
+		'variationSelected',
+		'block_id',
+		'classMigrate',
+		'spectraId',
+	);
+
+	/**
+	 * What Spectra's editor fills in by itself when it opens a block that was saved
+	 * without it, so a page written by a tool is not refused the first time a client
+	 * opens and saves it. Only that exact value, only where the block had none.
+	 */
+	const EDITOR_ADDS = array(
+		'align'             => 'full',
+		'isBlockRootParent' => true,
+	);
+
+	/** Hides a Spectra block's settings sidebar while one is selected: the page lock's JavaScript sets the class. */
+	const HIDE_STYLES = 'body.blueworx-page-lock-hide-styles .block-editor-block-inspector>:not(.block-editor-block-card){display:none!important}';
+
 	/** A block's opening or closing comment, as WordPress's own parser reads it. */
 	const DELIMITER = '/<!--[ \t\f\r\n]+(?P<closer>\/)?wp:(?P<namespace>[a-z][a-z0-9_-]*\/)?(?P<name>[a-z][a-z0-9_-]*)[ \t\f\r\n]+(?P<attrs>{(?:(?:[^}]+|}+(?=})|(?!}[ \t\f\r\n]+\/?-->).)*+)?}[ \t\f\r\n]+)?(?P<void>\/)?-->/s';
 
@@ -123,7 +213,7 @@ final class Lock {
 	 *
 	 * @var string
 	 */
-	private static $version = '1.0.9';
+	private static $version = '1.1.0';
 
 	/**
 	 * True while the lock writes its own flag, so its own guard lets it through.
@@ -369,9 +459,151 @@ final class Lock {
 	 * @return bool
 	 */
 	public static function refuses( $before, $after ) {
+		return '' !== self::reason( $before, $after );
+	}
+
+	/**
+	 * Why a save from $before to $after must be refused: the message to give, or ''.
+	 *
+	 * Sections that moved, came or went come first; a Spectra block's style is
+	 * only looked at when the sections are all where they were.
+	 *
+	 * @param string $before Content as saved.
+	 * @param string $after  Content being saved.
+	 * @return string
+	 */
+	private static function reason( $before, $after ) {
 		$was = self::read( $before );
 		$now = self::read( $after );
-		return self::relays( $was, $now ) || ( $was['children'] && self::moves( $was, $now, $was, '' ) );
+		if ( self::relays( $was, $now ) || ( $was['children'] && self::moves( $was, $now, $was, '' ) ) ) {
+			return self::message();
+		}
+		return self::restyles( $was, $now ) ? self::style_message() : '';
+	}
+
+	/**
+	 * The namespaces of the blocks whose style a locked page keeps as built.
+	 *
+	 * @return string[]
+	 */
+	public static function style_namespaces() {
+		return array_values( (array) apply_filters( 'blueworx_page_lock_style_namespaces', array( 'spectra', 'uagb', 'spectra-pro' ) ) );
+	}
+
+	/**
+	 * The settings of those blocks that may change: words, links, images and show or hide.
+	 *
+	 * @return string[]
+	 */
+	public static function content_attributes() {
+		return array_values( (array) apply_filters( 'blueworx_page_lock_content_attributes', self::CONTENT ) );
+	}
+
+	/**
+	 * Whether a Spectra block's style, or any block inside one, is not as it was saved.
+	 *
+	 * Blocks are matched by where they sit, which is the same on both sides once
+	 * the sections have been checked. A page with no blocks yet has no style to keep.
+	 *
+	 * @param array $was Page as saved.
+	 * @param array $now Page being saved.
+	 * @return bool
+	 */
+	private static function restyles( $was, $now ) {
+		if ( ! $was['children'] ) {
+			return false;
+		}
+		return self::restyled( $was, $now, self::style_namespaces(), self::content_attributes() );
+	}
+
+	/**
+	 * Whether the style of any block under a block has changed.
+	 *
+	 * @param array    $was        Block as saved.
+	 * @param array    $now        Block being saved.
+	 * @param string[] $namespaces Namespaces whose style is kept.
+	 * @param string[] $content    Settings that may change.
+	 * @return bool
+	 */
+	private static function restyled( $was, $now, $namespaces, $content ) {
+		foreach ( $now['children'] as $i => $child ) {
+			if ( ! isset( $was['children'][ $i ] ) ) {
+				continue;
+			}
+			$old = $was['children'][ $i ];
+			if ( $old['name'] === $child['name'] && in_array( strstr( $child['name'], '/', true ), $namespaces, true ) ) {
+				$before = self::styles_of( $old['attrs'], $content );
+				$after  = self::styles_of( $child['attrs'], $content );
+				if ( is_array( $before ) && is_array( $after ) ) {
+					foreach ( self::EDITOR_ADDS as $key => $value ) {
+						if ( ! array_key_exists( $key, $before ) && array_key_exists( $key, $after ) && $after[ $key ] === $value ) {
+							unset( $after[ $key ] );
+						}
+					}
+				}
+				// The markup a block saved carries its style too, so its classes and inline styles have to be the same.
+				if ( $before !== $after || self::looks_of( $old['html'] ) !== self::looks_of( $child['html'] ) ) {
+					return true;
+				}
+			}
+			if ( self::restyled( $old, $child, $namespaces, $content ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * The classes and inline styles written in a block's own markup, in the order they come.
+	 *
+	 * Words, links and images do not have either, so they can change freely.
+	 *
+	 * @param string[] $pieces Pieces of markup from read(), the block's own, around its children.
+	 * @return string[]
+	 */
+	private static function looks_of( $pieces ) {
+		$out = array();
+		foreach ( $pieces as $piece ) {
+			preg_match_all( '/<[a-z][^<>]*>/i', $piece, $tags );
+			foreach ( $tags[0] as $tag ) {
+				preg_match_all( '/[\s"\'](class|style)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/i', $tag, $attrs, PREG_SET_ORDER );
+				foreach ( $attrs as $attr ) {
+					$name  = strtolower( $attr[1] );
+					$value = isset( $attr[3] ) ? $attr[3] : $attr[2];
+					if ( 'class' === $name ) {
+						$classes = preg_split( '/\s+/', trim( $value ), -1, PREG_SPLIT_NO_EMPTY );
+						sort( $classes );
+						$value = implode( ' ', $classes );
+					} else {
+						$value = rtrim( strtolower( preg_replace( '/\s+/', '', $value ) ), ';' );
+					}
+					if ( '' !== $value ) {
+						$out[] = $name . '=' . $value;
+					}
+				}
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * A block's settings without the ones that may change, in one order.
+	 *
+	 * Settings that cannot be read stand for themselves: they have to be the same text.
+	 *
+	 * @param string   $attrs   Settings, as written, or ''.
+	 * @param string[] $content Settings that may change.
+	 * @return array|string
+	 */
+	private static function styles_of( $attrs, $content ) {
+		if ( '' === trim( $attrs ) ) {
+			return array();
+		}
+		$settings = json_decode( $attrs, true );
+		if ( ! is_array( $settings ) ) {
+			return trim( $attrs );
+		}
+		return self::sorted( array_diff_key( $settings, array_flip( $content ) ) );
 	}
 
 	/**
@@ -2242,6 +2474,28 @@ final class Lock {
 	}
 
 	/**
+	 * The message given when a save would change a Spectra block's style on a locked page.
+	 *
+	 * @return string
+	 */
+	public static function style_message() {
+		return __( 'This page is locked. You can change its words, images, links and what is shown or hidden, but not its colours, spacing, fonts or layout. Ask an administrator to change those.', 'blueworx-page-lock' );
+	}
+
+	/**
+	 * Whether someone is kept from changing the style of Spectra blocks on this page.
+	 *
+	 * Only once the page has its layout: until the first layout is saved, its
+	 * styles can still be set.
+	 *
+	 * @param object $post The post.
+	 * @return bool
+	 */
+	public static function hides_style_controls( $post ) {
+		return self::frozen( $post );
+	}
+
+	/**
 	 * Registers the flag as post meta that only administrators can write.
 	 *
 	 * @return void
@@ -2322,7 +2576,8 @@ final class Lock {
 	 */
 	private static function restores( $post, $content ) {
 		$now = self::read( $content );
-		if ( self::relays( self::read( $post->post_content ), $now ) || self::without_ids( $content ) !== $content ) {
+		$was = self::read( $post->post_content );
+		if ( self::relays( $was, $now ) || self::restyles( $was, $now ) || self::without_ids( $content ) !== $content ) {
 			return false;
 		}
 		if ( self::$restoring === (int) $post->ID ) {
@@ -2358,9 +2613,19 @@ final class Lock {
 			return;
 		}
 		$post = get_post( $revision->post_parent );
+		$was  = self::read( $post->post_content );
+		$now  = self::read( $revision->post_content );
+		$why  = self::relays( $was, $now ) ? self::message() : '';
 		// An autosave holds whatever was typed, so its sections have to be where they were saved.
-		if ( self::relays( self::read( $post->post_content ), self::read( $revision->post_content ) ) || ( wp_is_post_autosave( $revision ) && self::refuses( $post->post_content, $revision->post_content ) ) ) {
-			wp_die( esc_html( self::message() ), '', array( 'response' => 403, 'back_link' => true ) );
+		if ( '' === $why && wp_is_post_autosave( $revision ) ) {
+			$why = self::reason( $post->post_content, $revision->post_content );
+		}
+		// A revision cannot bring back styles the page does not have now.
+		if ( '' === $why && self::restyles( $was, $now ) ) {
+			$why = self::style_message();
+		}
+		if ( '' !== $why ) {
+			wp_die( esc_html( $why ), '', array( 'response' => 403, 'back_link' => true ) );
 		}
 		self::$restoring = (int) $post->ID;
 	}
@@ -2379,8 +2644,9 @@ final class Lock {
 			return $prepared;
 		}
 		$existing = get_post( $prepared->ID );
-		if ( $existing && self::refuses( $existing->post_content, $prepared->post_content ) && ! self::restores( $existing, $prepared->post_content ) ) {
-			return new \WP_Error( 'blueworx_page_locked', self::message(), array( 'status' => 403 ) );
+		$why      = $existing ? self::reason( $existing->post_content, $prepared->post_content ) : '';
+		if ( '' !== $why && ! self::restores( $existing, $prepared->post_content ) ) {
+			return new \WP_Error( 'blueworx_page_locked', $why, array( 'status' => 403 ) );
 		}
 		return $prepared;
 	}
@@ -2600,8 +2866,12 @@ final class Lock {
 				'canManage'    => self::can_manage(),
 				'openListView' => self::applies( $post->ID ),
 				// The page has no layout yet: lock the editor once its first one is saved.
-				'lockOnSave'   => self::applies( $post->ID ) && ! self::frozen( $post ),
 				'noAddButton'  => self::NO_ADD_BUTTON,
+				// A Spectra block's style controls would only fail, so they are not shown.
+				'hideStyles'   => self::hides_style_controls( $post ),
+				'lockOnSave'   => self::applies( $post->ID ) && ! self::frozen( $post ),
+				'styleBlocks'  => self::style_namespaces(),
+				'hideStylesCss' => self::HIDE_STYLES,
 				'copy'         => array(
 					'title'    => __( 'Page lock', 'blueworx-page-lock' ),
 					'label'    => __( 'Locked', 'blueworx-page-lock' ),
@@ -2616,7 +2886,7 @@ final class Lock {
 		if ( self::frozen( $post ) ) {
 			wp_register_style( 'blueworx-page-lock', false, array(), self::$version );
 			wp_enqueue_style( 'blueworx-page-lock' );
-			wp_add_inline_style( 'blueworx-page-lock', self::NO_ADD_BUTTON );
+			wp_add_inline_style( 'blueworx-page-lock', self::NO_ADD_BUTTON . self::HIDE_STYLES );
 		}
 	}
 }

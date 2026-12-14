@@ -3,8 +3,10 @@
  *
  * Administrators get a Locked switch in the page tab. Everyone else, on a
  * locked page, sees a plain line saying what they can still change, and the
- * page structure panel opens so they can jump to any section. Plain
- * JavaScript on the React WordPress already loads: no build step.
+ * page structure panel opens so they can jump to any section. Once the page
+ * has its layout, the settings sidebar of a Spectra block is hidden for them
+ * too: its colours, spacing, fonts and layout would be refused by the server.
+ * Plain JavaScript on the React WordPress already loads: no build step.
  */
 ( function () {
 	'use strict';
@@ -35,13 +37,48 @@
 		}
 	}
 
+	// Whether a block is one of the blocks whose style the lock keeps as built.
+	function keepsStyle( name ) {
+		var namespace = String( name || '' ).split( '/' )[ 0 ];
+		return ( config.styleBlocks || [] ).indexOf( namespace ) !== -1;
+	}
+
+	// While one of those blocks is selected, the body says so, and the sheet
+	// the server adds hides the block's settings sidebar. The server refuses
+	// what those controls change, so there is nothing to offer.
+	var hidingStyles = !! config.hideStyles;
+	var styleClass = 'blueworx-page-lock-hide-styles';
+
+	function watchSelection() {
+		if ( ! hidingStyles ) {
+			return;
+		}
+		var last = null;
+		wp.data.subscribe( function () {
+			var blockEditor = wp.data.select( 'core/block-editor' );
+			var id = blockEditor.getSelectedBlockClientId();
+			var name = id ? blockEditor.getBlockName( id ) : '';
+			var hide = keepsStyle( name );
+			if ( hide !== last ) {
+				last = hide;
+				document.body.classList.toggle( styleClass, hide );
+			}
+		} );
+	}
+
 	// What the server does on the next load of a page that has its layout.
 	function lockEditor() {
 		wp.data.dispatch( 'core/editor' ).updateEditorSettings( { templateLock: 'all' } );
 		var style = document.createElement( 'style' );
-		style.textContent = config.noAddButton;
+		style.textContent = config.noAddButton + config.hideStylesCss;
 		document.head.appendChild( style );
+		if ( ! hidingStyles ) {
+			hidingStyles = true;
+			watchSelection();
+		}
 	}
+
+	watchSelection();
 
 	function PageLockPanel() {
 		var meta = wp.data.useSelect( function ( select ) {

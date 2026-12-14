@@ -1,0 +1,248 @@
+const { test, expect } = require('@playwright/test');
+const path = require('node:path');
+
+// The page lock and free Spectra Blocks: a client can change the words, links
+// and show/hide of a Spectra block, but a save that changes its colours,
+// spacing, fonts or layout is refused, and the editor does not offer the
+// controls that would fail. Spectra Blocks is installed from wordpress.org for
+// the run. Spectra Blocks Pro is not tested here: it is checked by hand on
+// staging.
+const USER = process.env.WP_ADMIN_USER || 'admin';
+const PASS = process.env.WP_ADMIN_PASS || 'wptest-admin-pw';
+const LOGIN_PATH = '/' + (process.env.WP_LOGIN_PATH || 'wp-login.php').replace(/^\/+/, '');
+const AUTH_STATE = path.join(__dirname, '.auth-state-lock-spectra.json');
+const SPECTRA = 'spectra-blocks/spectra-blocks';
+
+let client = { login: '', password: '' };
+let built = { id: 0, raw: '' };
+
+async function signIn(page, user, pass) {
+  await page.goto(LOGIN_PATH);
+  await page.fill('#user_login', user);
+  await page.fill('#user_pass', pass);
+  await page.click('#wp-submit');
+  await expect(page.locator('body')).toHaveClass(/wp-admin|wp-core-ui/);
+}
+
+async function nonceFor(page) {
+  const res = await page.request.get('/wp-admin/admin-ajax.php?action=rest-nonce');
+  expect(res.ok(), 'fetching a REST nonce').toBeTruthy();
+  return (await res.text()).trim();
+}
+
+async function waitForEditor(page) {
+  await expect(page.frameLocator('iframe[name="editor-canvas"]').locator('.editor-styles-wrapper')).toBeVisible({ timeout: 90000 });
+  await page.waitForFunction(() => window.wp && wp.data && wp.data.select('core/editor').getCurrentPostId());
+  // First-run dialogs (WordPress's welcome guide, Spectra's design library)
+  // are closed with Escape until none has shown for two seconds running.
+  const dialogs = page.locator('.components-modal__screen-overlay, [class*="design-library"], [class*="DesignLibrary"]');
+  let clearFor = 0;
+  for (let i = 0; i < 20 && clearFor < 2; i++) {
+    if (await dialogs.first().isVisible()) {
+      clearFor = 0;
+      await page.keyboard.press('Escape');
+    } else {
+      clearFor += 1;
+    }
+    await page.waitForTimeout(1000);
+  }
+}
+
+test.beforeAll(async ({ browser }) => {
+  test.setTimeout(300000);
+  const context = await browser.newContext({ storageState: undefined });
+  const page = await context.newPage();
+  await signIn(page, USER, PASS);
+  await context.storageState({ path: AUTH_STATE });
+  const nonce = await nonceFor(page);
+  const headers = { 'X-WP-Nonce': nonce };
+
+  // Free Spectra Blocks, from wordpress.org. A site that already has it only
+  // needs it switched on. Never the Pro add-on.
+  const installed = await page.request.post('/wp-json/wp/v2/plugins', { headers, data: { slug: 'spectra-blocks', status: 'active' } });
+  if (!installed.ok()) {
+    expect((await installed.json()).code, 'installing Spectra Blocks').toBe('folder_exists');
+    const active = await page.request.post(`/wp-json/wp/v2/plugins/${SPECTRA}`, { headers, data: { status: 'active' } });
+    expect(active.ok(), await active.text()).toBeTruthy();
+  }
+
+  // Spectra sends the first administrator screen after it is switched on to
+  // its welcome setup. Leave that behind before the editor is opened.
+  await page.goto('/wp-admin/index.php');
+  const exitSetup = page.getByRole('button', { name: 'Exit setup' });
+  if (await exitSetup.isVisible({ timeout: 10000 }).catch(() => false)) {
+    await exitSetup.click();
+    await page.waitForTimeout(2000);
+  }
+
+  const stamp = Date.now();
+  client = { login: `pw-spectra-${stamp}`, password: `pw-spectra-${stamp}!Aa` };
+  const made = await page.request.post('/wp-json/wp/v2/users', {
+    headers,
+    data: { username: client.login, email: `${client.login}@example.test`, password: client.password, roles: ['editor'] },
+  });
+  expect(made.ok(), 'creating the client login').toBeTruthy();
+
+  // Build the page the way a person would, in the editor, so the markup is
+  // what Spectra really saves and its editor accepts it again on reopening.
+  const first = await page.request.post('/wp-json/wp/v2/pages', {
+    headers,
+    data: { title: `Spectra locked page ${Date.now()}`, status: 'publish', content: '<!-- wp:paragraph --><p>Placeholder</p><!-- /wp:paragraph -->' },
+  });
+  expect(first.ok(), await first.text()).toBeTruthy();
+  const id = (await first.json()).id;
+  await page.goto(`/wp-admin/post.php?post=${id}&action=edit`);
+  await waitForEditor(page);
+  await page.evaluate(async () => {
+    const { createBlock } = wp.blocks;
+    const block = createBlock(
+      'spectra/container',
+      { backgroundColor: 'primary', style: { spacing: { padding: { top: '40px' } } } },
+      [
+        createBlock('spectra/content', { text: 'Words to change' }),
+        createBlock('spectra/button', { text: 'Go', linkURL: 'https://example.test/old' }),
+      ]
+    );
+    wp.data.dispatch('core/block-editor').resetBlocks([block]);
+    await wp.data.dispatch('core/editor').savePost();
+  });
+  const res = await page.request.get(`/wp-json/wp/v2/pages/${id}?context=edit`, { headers });
+  built = { id, raw: (await res.json()).content.raw };
+  expect(built.raw).toContain('wp:spectra/container');
+  expect(built.raw).toContain('"backgroundColor":"primary"');
+  await context.close();
+});
+
+// Switched off again, so the specs that run after this one are not slowed down
+// by a plugin they know nothing about.
+test.afterAll(async ({ browser }) => {
+  const context = await browser.newContext({ storageState: AUTH_STATE });
+  const page = await context.newPage();
+  const off = await page.request.post(`/wp-json/wp/v2/plugins/${SPECTRA}`, { headers: { 'X-WP-Nonce': await nonceFor(page) }, data: { status: 'inactive' } });
+  expect(off.ok(), await off.text()).toBeTruthy();
+  await context.close();
+});
+
+test.use({ storageState: AUTH_STATE });
+
+let pageErrors = [];
+test.beforeEach(async ({ page }) => {
+  pageErrors = [];
+  page.on('pageerror', (err) => pageErrors.push(err.message));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+});
+
+async function asClient(browser) {
+  const context = await browser.newContext({ storageState: undefined });
+  const page = await context.newPage();
+  page.on('pageerror', (err) => pageErrors.push(err.message));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await signIn(page, client.login, client.password);
+  return { context, page, nonce: await nonceFor(page) };
+}
+
+const save = (page, nonce, content) =>
+  page.request.post(`/wp-json/wp/v2/pages/${built.id}`, { headers: { 'X-WP-Nonce': nonce }, data: { content } });
+
+async function savedContent(page, nonce) {
+  const res = await page.request.get(`/wp-json/wp/v2/pages/${built.id}?context=edit`, { headers: { 'X-WP-Nonce': nonce } });
+  return (await res.json()).content.raw;
+}
+
+test('a client cannot change the background of a Spectra block, and an administrator can', async ({ page, browser }) => {
+  const adminNonce = await nonceFor(page);
+  const { context, page: cp, nonce } = await asClient(browser);
+  const recoloured = built.raw.replace('"backgroundColor":"primary"', '"backgroundColor":"secondary"');
+  expect(recoloured).not.toBe(built.raw);
+
+  // What a client reads is what they send back, with only the style changed.
+  const clientRead = await savedContent(cp, nonce);
+  const refused = await save(cp, nonce, clientRead.replace('"backgroundColor":"primary"', '"backgroundColor":"secondary"'));
+  expect(refused.status()).toBe(403);
+  expect(await refused.text()).toContain('colours, spacing, fonts or layout');
+
+  // Spacing, and a style taken off, are refused too.
+  expect((await save(cp, nonce, clientRead.replace('40px', '120px'))).status()).toBe(403);
+  expect((await save(cp, nonce, clientRead.replace('"backgroundColor":"primary",', ''))).status()).toBe(403);
+  await context.close();
+  expect(await savedContent(page, adminNonce)).toBe(built.raw);
+
+  const byAdmin = await save(page, adminNonce, recoloured);
+  expect(byAdmin.ok(), await byAdmin.text()).toBeTruthy();
+  expect(await savedContent(page, adminNonce)).toContain('"backgroundColor":"secondary"');
+  // Put it back for the tests after this one.
+  expect((await save(page, adminNonce, built.raw)).ok()).toBeTruthy();
+});
+
+test('a client can change the words, link and visibility of a Spectra block', async ({ page, browser }) => {
+  const adminNonce = await nonceFor(page);
+  const { context, page: cp, nonce } = await asClient(browser);
+  const read = await savedContent(cp, nonce);
+  const changed = read
+    .replace('Words to change', 'New words')
+    .replace('https://example.test/old', 'https://example.test/new');
+  const words = await save(cp, nonce, changed);
+  expect(words.ok(), await words.text()).toBeTruthy();
+
+  const hidden = await save(cp, nonce, changed.replace('<!-- wp:spectra/container {', '<!-- wp:spectra/container {"responsiveConditions":{"hideOnMobile":true},'));
+  expect(hidden.ok(), await hidden.text()).toBeTruthy();
+  await context.close();
+
+  const raw = await savedContent(page, adminNonce);
+  expect(raw).toContain('New words');
+  expect(raw).toContain('https://example.test/new');
+  expect(raw).toContain('"hideOnMobile":true');
+  expect((await save(page, adminNonce, built.raw)).ok()).toBeTruthy();
+});
+
+test('a client sees no style controls on a Spectra block, and an administrator does', async ({ page, browser }) => {
+  const settingsOf = async (p) => {
+    await waitForEditor(p);
+    await p.evaluate(() => {
+      const [container] = wp.data.select('core/block-editor').getBlocks();
+      wp.data.dispatch('core/block-editor').selectBlock(container.clientId);
+    });
+    const inspector = p.locator('.block-editor-block-inspector');
+    if (!(await inspector.count())) {
+      await p.getByRole('button', { name: /^Settings$/ }).first().click();
+    }
+    await expect(inspector.locator('.block-editor-block-card')).toBeVisible({ timeout: 30000 });
+    // What a person could actually see and use in the sidebar.
+    return inspector.evaluate((el) =>
+      Array.from(el.children).filter((child) => !child.classList.contains('block-editor-block-card') && child.offsetHeight > 0).length
+    );
+  };
+
+  const { context, page: cp } = await asClient(browser);
+  await cp.goto(`/wp-admin/post.php?post=${built.id}&action=edit`);
+  expect(await settingsOf(cp), 'visible controls for a client').toBe(0);
+  await expect(cp.locator('body')).toHaveClass(/blueworx-page-lock-hide-styles/);
+  await context.close();
+
+  await page.goto(`/wp-admin/post.php?post=${built.id}&action=edit`);
+  expect(await settingsOf(page), 'visible controls for an administrator').toBeGreaterThan(0);
+  await expect(page.locator('body')).not.toHaveClass(/blueworx-page-lock-hide-styles/);
+  expect(pageErrors).toEqual([]);
+});
+
+test('a client can still type words into a Spectra block in the editor and save', async ({ page, browser }) => {
+  const { context, page: cp } = await asClient(browser);
+  await cp.goto(`/wp-admin/post.php?post=${built.id}&action=edit`);
+  await waitForEditor(cp);
+  // Spectra fills in a few settings of its own as it opens a block (full width
+  // on a top-level container, its own id). Those save without trouble.
+  await cp.waitForFunction(() => wp.data.select('core/editor').getEditedPostContent().includes('spectraId'), null, { timeout: 30000 });
+  const saved = await cp.evaluate(async () => {
+    const find = (blocks) => blocks.flatMap((b) => [b, ...find(b.innerBlocks)]);
+    const text = find(wp.data.select('core/block-editor').getBlocks()).find((b) => b.name === 'spectra/content');
+    wp.data.dispatch('core/block-editor').updateBlockAttributes(text.clientId, { text: 'Typed by the client' });
+    await wp.data.dispatch('core/editor').savePost();
+    return wp.data.select('core/editor').didPostSaveRequestSucceed();
+  });
+  expect(saved).toBe(true);
+  await context.close();
+
+  const adminNonce = await nonceFor(page);
+  expect(await savedContent(page, adminNonce)).toContain('Typed by the client');
+  expect((await save(page, adminNonce, built.raw)).ok()).toBeTruthy();
+});
