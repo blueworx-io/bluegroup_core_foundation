@@ -118,8 +118,12 @@ final class Lock {
 	/** The namespaces of the site's own blocks, unless the site names them. */
 	const OWN_NAMESPACES = array( 'bwx', 'blueworx' );
 
-	/** Blocks whose items a client may add, remove and reorder: the items are words, not layout. */
-	const LIST_BLOCKS = array( 'core/list', 'spectra/list', 'uagb/icon-list' );
+	/** Lists whose items a client may add, remove and reorder, and the blocks that are their items. Anything else inside a list is still layout. */
+	const LIST_BLOCKS = array(
+		'core/list'      => array( 'core/list-item' ),
+		'spectra/list'   => array( 'spectra/list-item' ),
+		'uagb/icon-list' => array( 'uagb/icon-list-child' ),
+	);
 
 	/** A block's opening or closing comment, as WordPress's own parser reads it. */
 	const DELIMITER = '/<!--[ \t\f\r\n]+(?P<closer>\/)?wp:(?P<namespace>[a-z][a-z0-9_-]*\/)?(?P<name>[a-z][a-z0-9_-]*)[ \t\f\r\n]+(?P<attrs>{(?:(?:[^}]+|}+(?=})|(?!}[ \t\f\r\n]+\/?-->).)*+)?}[ \t\f\r\n]+)?(?P<void>\/)?-->/s';
@@ -365,8 +369,41 @@ final class Lock {
 	 * @return bool
 	 */
 	private static function is_list( $name ) {
-		$lists = apply_filters( 'blueworx_page_lock_list_blocks', self::LIST_BLOCKS );
-		return '' !== $name && in_array( $name, (array) $lists, true );
+		return '' !== $name && array_key_exists( $name, (array) apply_filters( 'blueworx_page_lock_list_blocks', self::LIST_BLOCKS ) );
+	}
+
+	/**
+	 * Whether a block is an item of the list it sits in.
+	 *
+	 * @param string $list Name of the list block.
+	 * @param string $name Name of the block inside it.
+	 * @return bool
+	 */
+	private static function is_item( $list, $name ) {
+		$lists = (array) apply_filters( 'blueworx_page_lock_list_blocks', self::LIST_BLOCKS );
+		return isset( $lists[ $list ] ) && in_array( $name, (array) $lists[ $list ], true );
+	}
+
+	/**
+	 * The blocks inside a block that count for its shape: those inside a list's
+	 * items stay, and the items themselves, and lists inside them, do not.
+	 *
+	 * @param array $node    Block from read().
+	 * @param bool  $in_item Whether the block is a list, or an item of one.
+	 * @return array[] Blocks from read().
+	 */
+	private static function kept( $node, $in_item = false ) {
+		$out = array();
+		foreach ( $node['children'] as $child ) {
+			if ( self::is_item( $node['name'], $child['name'] ) ) {
+				$out = array_merge( $out, self::kept( $child, true ) );
+			} elseif ( $in_item && self::is_list( $child['name'] ) ) {
+				$out = array_merge( $out, self::kept( $child, true ) );
+			} else {
+				$out[] = $child;
+			}
+		}
+		return $out;
 	}
 
 	/**
@@ -377,11 +414,8 @@ final class Lock {
 	 */
 	private static function outline( $node ) {
 		$out = array();
-		// The items of a list are words, so a list keeps no shape of its own to compare.
-		if ( self::is_list( $node['name'] ) ) {
-			return $out;
-		}
-		foreach ( $node['children'] as $child ) {
+		// The items of a list are words, so they are not part of the shape; whatever else is inside a list is.
+		foreach ( self::kept( $node, self::is_list( $node['name'] ) ) as $child ) {
 			$out[] = array( $child['name'], self::outline( $child ) );
 		}
 		return $out;
@@ -1976,9 +2010,11 @@ final class Lock {
 	 * @return bool
 	 */
 	private static function moves( $was, $now, $page, $path ) {
-		// Items of a list may come and go, and have no place of their own.
+		// Items of a list may come and go and have no place of their own, but nothing else inside a list may trade places.
 		if ( self::is_list( $now['name'] ) ) {
-			return false;
+			$old = self::kept( $was, true );
+			$new = self::kept( $now, true );
+			return count( $old ) === count( $new ) && self::trades_places( array( 'children' => $old ), array( 'children' => $new ), array_keys( $new ) );
 		}
 		$unknown = array();
 		foreach ( $now['children'] as $i => $child ) {
@@ -2107,7 +2143,8 @@ final class Lock {
 	 * @return string
 	 */
 	public static function with_ids( $content ) {
-		return self::each_block( $content, array( self::class, 'mark' ) );
+		// The blocks inside a list come and go, so they are given no id; any an older copy gave are still taken off.
+		return self::each_block( $content, array( self::class, 'mark' ), false );
 	}
 
 	/**
@@ -2125,11 +2162,12 @@ final class Lock {
 	 *
 	 * @param string   $content Post content.
 	 * @param callable $change  Given the settings as written and the block's id.
+	 * @param bool     $inside_lists Whether to change the blocks inside lists too.
 	 * @return string
 	 */
-	private static function each_block( $content, $change ) {
+	private static function each_block( $content, $change, $inside_lists = true ) {
 		$ids = array();
-		self::list_ids( self::read( $content ), '', $ids );
+		self::list_ids( self::read( $content ), '', $ids, $inside_lists );
 		// Last first, so the places of those before it stay right.
 		foreach ( array_reverse( $ids, true ) as $id => $node ) {
 			$attrs = call_user_func( $change, $node['attrs'], (string) $id );
@@ -2155,16 +2193,17 @@ final class Lock {
 	 * @param array  $node Block from read().
 	 * @param string $path Id of the block, '' for the page.
 	 * @param array  $ids  Filled with id => block.
+	 * @param bool   $inside_lists Whether to list the blocks inside lists too.
 	 * @return void
 	 */
-	private static function list_ids( $node, $path, &$ids ) {
-		if ( self::is_list( $node['name'] ) ) {
+	private static function list_ids( $node, $path, &$ids, $inside_lists = true ) {
+		if ( ! $inside_lists && self::is_list( $node['name'] ) ) {
 			return;
 		}
 		foreach ( $node['children'] as $i => $child ) {
 			$id         = '' === $path ? (string) $i : $path . '.' . $i;
 			$ids[ $id ] = $child;
-			self::list_ids( $child, $id, $ids );
+			self::list_ids( $child, $id, $ids, $inside_lists );
 		}
 	}
 

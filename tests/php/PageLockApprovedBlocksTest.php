@@ -45,6 +45,8 @@ final class PageLockApprovedBlocksTest extends TestCase {
 		. '</ul><!-- /wp:spectra/list -->'
 		. '</div><!-- /wp:spectra/container -->';
 
+	const HERO_PAGE = '<!-- wp:group --><div class="wp-block-group"><!-- wp:paragraph --><p>Hi</p><!-- /wp:paragraph --></div><!-- /wp:group -->';
+
 	protected function setUp(): void {
 		bwpe_stub_reset();
 		$GLOBALS['bwpl_removed']       = [];
@@ -182,8 +184,42 @@ final class PageLockApprovedBlocksTest extends TestCase {
 		$page = '<!-- wp:bwx/faq --><div><!-- wp:bwx/faq-item /--></div><!-- /wp:bwx/faq -->';
 		$more = '<!-- wp:bwx/faq --><div><!-- wp:bwx/faq-item /--><!-- wp:bwx/faq-item /--></div><!-- /wp:bwx/faq -->';
 		$this->assertTrue( Lock::refuses( $page, $more ) );
-		$GLOBALS['bwpe_stub']['filters']['blueworx_page_lock_list_blocks'] = [ 'bwx/faq' ];
+		$GLOBALS['bwpe_stub']['filters']['blueworx_page_lock_list_blocks'] = [ 'bwx/faq' => [ 'bwx/faq-item' ] ];
 		$this->assertFalse( Lock::refuses( $page, $more ) );
+	}
+
+	/** A Spectra list holding a button as well as its items: the button is layout, not a list item. */
+	const SPECTRA_LIST = '<!-- wp:spectra/container --><div>'
+		. '<!-- wp:spectra/list --><ul>'
+		. '<!-- wp:spectra/list-item {"text":"One"} /-->'
+		. '<!-- wp:spectra/button {"label":"A"} /-->'
+		. '<!-- wp:spectra/button {"label":"B"} /-->'
+		. '<!-- wp:spectra/list-item {"text":"Two"} /-->'
+		. '</ul><!-- /wp:spectra/list --></div><!-- /wp:spectra/container -->';
+
+	public function test_a_button_or_layout_block_inside_a_list_cannot_be_added_moved_or_removed(): void {
+		$page = self::SPECTRA_LIST;
+		$a    = '<!-- wp:spectra/button {"label":"A"} /-->';
+		$b    = '<!-- wp:spectra/button {"label":"B"} /-->';
+		$this->assertTrue( Lock::refuses( $page, str_replace( $a, $a . $a, $page ) ) );
+		$this->assertTrue( Lock::refuses( $page, str_replace( $a, '', $page ) ) );
+		$this->assertTrue( Lock::refuses( $page, str_replace( $a . $b, $b . $a, $page ) ) );
+		$this->assertTrue( Lock::refuses( $page, str_replace( $a, $a . '<!-- wp:spectra/container /-->', $page ) ) );
+		// Its words can change, and so can the items round it.
+		$this->assertFalse( Lock::refuses( $page, str_replace( array( '"label":"A"', '"text":"One"' ), array( '"label":"New"', '"text":"1"' ), $page ) ) );
+		$this->assertFalse( Lock::refuses( $page, str_replace( '<!-- wp:spectra/list-item {"text":"Two"} /-->', '', $page ) ) );
+	}
+
+	public function test_a_block_hidden_inside_a_new_list_item_is_still_refused(): void {
+		$page = self::STANDARD;
+		$item = '<!-- wp:list-item --><li>Second</li><!-- /wp:list-item -->';
+		$with = '<!-- wp:list-item --><li>Second<!-- wp:button --><div class="wp-block-button"><a>Sneaky</a></div><!-- /wp:button --></li><!-- /wp:list-item -->';
+		$this->assertTrue( Lock::refuses( $page, str_replace( $item, $with, $page ) ) );
+	}
+
+	public function test_a_list_item_outside_a_list_is_not_free(): void {
+		$item = '<!-- wp:list-item --><li>Loose</li><!-- /wp:list-item -->';
+		$this->assertTrue( Lock::refuses( self::HERO_PAGE, self::HERO_PAGE . $item ) );
 	}
 
 	public function test_list_items_get_no_ids_and_saving_takes_the_ids_off_again(): void {
@@ -198,5 +234,17 @@ final class PageLockApprovedBlocksTest extends TestCase {
 		$item = '<!-- wp:list-item --><li>Second</li><!-- /wp:list-item -->';
 		$this->assertFalse( Lock::refuses( $read, str_replace( $item, $item . $item, $read ) ) );
 		$this->assertTrue( Lock::refuses( $read, str_replace( '<!-- wp:heading', '<!-- wp:heading --><h2>Extra</h2><!-- /wp:heading --><!-- wp:heading', $read ) ) );
+	}
+
+	public function test_ids_an_older_copy_gave_list_items_are_still_taken_off_on_save(): void {
+		$old = str_replace(
+			array( '<!-- wp:list-item -->', '<!-- wp:list-item -->' ),
+			array( '<!-- wp:list-item {"metadata":{"blueworxSection":"0.4.0"}} -->', '<!-- wp:list-item {"metadata":{"blueworxSection":"0.4.1"}} -->' ),
+			self::STANDARD
+		);
+		$this->assertStringContainsString( '0.4.0', $old );
+		$clean = Lock::without_ids( $old );
+		$this->assertStringNotContainsString( 'blueworxSection', $clean );
+		$this->assertSame( self::STANDARD, $clean );
 	}
 }
