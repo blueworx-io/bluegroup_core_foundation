@@ -250,6 +250,29 @@ final class PageLockStylesTest extends TestCase {
 		$this->assertFalse( Lock::refuses( $was, self::box( '<div title=\'say "bye"\' class="a">New words</div>' ) ) );
 	}
 
+	public function test_a_comment_or_cdata_inside_an_svg_cannot_hide_a_class_taken_off(): void {
+		$was = self::box( '<div class="a">X</div>' );
+		$this->assertTrue( Lock::refuses( $was, self::box( '<svg><style><!--</style></svg><div class="a">X</div>--></style></svg>' ) ), 'comment' );
+		$this->assertTrue( Lock::refuses( $was, self::box( '<svg><![CDATA[></svg><div class="a">X</div>]]></svg>' ) ), 'cdata' );
+		$this->assertTrue( Lock::refuses( $was, self::box( '<math><mi>x</mi></math><div class="a">X</div>' ) ), 'math added' );
+	}
+
+	public function test_words_beside_an_svg_icon_can_change_but_its_tags_cannot(): void {
+		$was = self::box( '<div class="a"><svg viewBox="0 0 1 1"><path d="M0 0"/></svg><p>Hello</p></div>' );
+		$this->assertFalse( Lock::refuses( $was, self::box( '<div class="a"><svg viewBox="0 0 1 1"><path d="M0 0"/></svg><p>New words & more</p></div>' ) ), 'words' );
+		$this->assertTrue( Lock::refuses( $was, self::box( '<div><svg viewBox="0 0 1 1"><path d="M0 0"/></svg><p>Hello</p></div>' ) ), 'class' );
+		$this->assertTrue( Lock::refuses( $was, self::box( '<div class="a"><svg viewBox="0 0 1 1"><path d="M0 0 1 1"/></svg><p>Hello</p></div>' ) ), 'icon' );
+		$this->assertTrue( Lock::refuses( $was, self::box( '<div class="a"><svg viewBox="0 0 1 1"><path d="M0 0"/></svg><p>Hello <</p></div>' ) ), 'stray bracket' );
+	}
+
+	public function test_moving_something_out_of_a_styled_inline_element_is_a_change(): void {
+		$was = self::box( '<p><a class="btn" href="/"><span class="lbl">Go</span></a></p>' );
+		$this->assertTrue( Lock::refuses( $was, self::box( '<p><a class="btn" href="/"></a><span class="lbl">Go</span></p>' ) ) );
+		$was = self::box( '<div class="w"><a class="L" href="/"><div class="c">x</div></a></div>' );
+		$this->assertTrue( Lock::refuses( $was, self::box( '<div class="w"><a class="L" href="/"></a><div class="c">x</div></div>' ) ) );
+		$this->assertFalse( Lock::refuses( $was, self::box( '<div class="w"><a class="L" href="/b"><div class="c">y</div></a></div>' ) ), 'link and words' );
+	}
+
 	public function test_the_order_of_settings_does_not_matter(): void {
 		$was = self::section( [ 'backgroundColor' => 'primary', 'layout' => [ 'type' => 'flex', 'gap' => '1' ] ] );
 		$now = self::section( [ 'layout' => [ 'gap' => '1', 'type' => 'flex' ], 'backgroundColor' => 'primary' ] );

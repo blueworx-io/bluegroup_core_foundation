@@ -707,7 +707,7 @@ final class Lock {
 	/**
 	 * The classes and inline style of each element written in a block's own markup, in the order they come.
 	 *
-	 * An element is listed with the block-level tags it sits inside and its place
+	 * An element is listed with the block-level tags, and the styled inline ones, it sits inside and its place
 	 * among the elements of its kind beside it, so a style moved to another element,
 	 * even of the same tag, is a change. Links, bold text and other inline tags have
 	 * no place of their own unless they carry a class or style, so words, links and
@@ -722,6 +722,19 @@ final class Lock {
 	 * @return string[]
 	 */
 	private static function looks_of( $pieces ) {
+		$html = implode( '', $pieces );
+
+		// A browser reads an SVG or MathML by other rules (comments, CDATA, text elements and where the
+		// element ends all differ), so what is written there cannot be told from here. Its tags have to be
+		// exactly the same; only the words between them can change.
+		if ( preg_match( '/<(?:svg|math)(?![a-z0-9])/i', $html ) ) {
+			if ( false !== strpos( preg_replace( '/<[^>]*>/', '', $html ), '<' ) ) {
+				return array( 'unreadable', trim( $html ) );
+			}
+			preg_match_all( '/<[^>]*>/', $html, $written );
+			return array_merge( array( 'foreign' ), $written[0] );
+		}
+
 		$out    = array();
 		$void   = explode( '|', self::VOID_ALL );
 		$inline = explode( '|', self::INLINE );
@@ -729,11 +742,12 @@ final class Lock {
 			array(
 				'tag'   => '',
 				'block' => true,
+				'shows' => true,
 				'seen'  => array(),
 			),
 		);
 
-		foreach ( self::html_tokens( implode( '', $pieces ) ) as $token ) {
+		foreach ( self::html_tokens( $html ) as $token ) {
 			$name = $token['name'];
 
 			if ( $token['end'] ) {
@@ -765,6 +779,7 @@ final class Lock {
 				$style = rtrim( trim( preg_replace( '/\s*([:;])\s*/', '$1', preg_replace( '/\s+/', ' ', $token['attrs']['style'] ) ) ), ';' );
 			}
 			$styled = '' !== $class || '' !== $style;
+			$shows  = $is_block || $styled;
 
 			// The nearest block-level element it sits in keeps the count.
 			$home = count( $stack ) - 1;
@@ -781,7 +796,7 @@ final class Lock {
 			if ( $styled ) {
 				$path = array();
 				foreach ( $stack as $frame ) {
-					if ( $frame['block'] && '' !== $frame['tag'] ) {
+					if ( $frame['shows'] && '' !== $frame['tag'] ) {
 						$path[] = $frame['tag'];
 					}
 				}
@@ -794,6 +809,7 @@ final class Lock {
 				$stack[] = array(
 					'tag'   => $name,
 					'block' => $is_block,
+					'shows' => $shows,
 					'seen'  => array(),
 				);
 			}
