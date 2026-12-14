@@ -262,7 +262,49 @@ final class PageLockStylesTest extends TestCase {
 		$this->assertFalse( Lock::refuses( $was, self::box( '<div class="a"><svg viewBox="0 0 1 1"><path d="M0 0"/></svg><p>New words & more</p></div>' ) ), 'words' );
 		$this->assertTrue( Lock::refuses( $was, self::box( '<div><svg viewBox="0 0 1 1"><path d="M0 0"/></svg><p>Hello</p></div>' ) ), 'class' );
 		$this->assertTrue( Lock::refuses( $was, self::box( '<div class="a"><svg viewBox="0 0 1 1"><path d="M0 0 1 1"/></svg><p>Hello</p></div>' ) ), 'icon' );
-		$this->assertTrue( Lock::refuses( $was, self::box( '<div class="a"><svg viewBox="0 0 1 1"><path d="M0 0"/></svg><p>Hello <</p></div>' ) ), 'stray bracket' );
+		// A bracket in the words is shown as a bracket: it is words.
+		$this->assertFalse( Lock::refuses( $was, self::box( '<div class="a"><svg viewBox="0 0 1 1"><path d="M0 0"/></svg><p>Hello <</p></div>' ) ), 'stray bracket' );
+	}
+
+	public function test_links_images_and_bold_can_change_in_a_block_with_an_icon(): void {
+		$icon = '<svg viewBox="0 0 1 1"><path d="M0 0"/></svg>';
+		$was  = self::box( '<div class="a">' . $icon . '<a class="btn" href="/a">Go</a><img class="i" src="/x.jpg" alt="Old"/><p>Hello</p></div>' );
+		$this->assertFalse( Lock::refuses( $was, str_replace( 'href="/a"', 'href="/b"', $was ) ), 'link' );
+		$this->assertFalse( Lock::refuses( $was, str_replace( array( 'src="/x.jpg"', 'alt="Old"' ), array( 'src="/y.jpg"', 'alt="New"' ), $was ) ), 'image' );
+		$this->assertFalse( Lock::refuses( $was, str_replace( '<p>Hello</p>', '<p>Hello <strong>bold</strong> <a href="/z">link</a></p>', $was ) ), 'bold and a link' );
+		$this->assertTrue( Lock::refuses( $was, str_replace( 'class="btn"', 'class="big"', $was ) ), 'class' );
+		$this->assertTrue( Lock::refuses( $was, str_replace( $icon, '', $was ) ), 'icon removed' );
+		$this->assertTrue( Lock::refuses( $was, str_replace( '<p>Hello</p>', '<p>Hello</p>' . $icon, $was ) ), 'icon added' );
+	}
+
+	public function test_a_bracket_inside_a_value_or_comment_near_an_icon_cannot_hide_a_change(): void {
+		$icon = '<svg viewBox="0 0 1 1"><path d="M0 0"/></svg>';
+		$was  = self::box( $icon . '<a href="/" aria-label="Next >" class="btn">Go</a>' );
+		$this->assertTrue( Lock::refuses( $was, str_replace( 'class="btn"', 'class="x" style="color:red"', $was ) ), 'attribute' );
+		$was = self::box( $icon . '<!-- a > b --><div class="a">X</div>' );
+		$this->assertTrue( Lock::refuses( $was, self::box( $icon . '<!-- a > b <div class="a">X</div>-->' ) ), 'comment' );
+		$was = self::box( '<svg><style>.a{fill:red}</style><path d="M0 0"/></svg><p>Hi</p>' );
+		$this->assertTrue( Lock::refuses( $was, str_replace( 'fill:red', 'fill:blue', $was ) ), 'css inside the icon' );
+	}
+
+	public function test_misnested_or_unclosed_tags_cannot_move_a_style(): void {
+		$was = self::box( '<div class="w"><a class="L" href="/"><div class="c">x</div></a></div>' );
+		$this->assertTrue( Lock::refuses( $was, self::box( '<div class="w"><a class="L" href="/"><div class="c">x</a></div></div>' ) ), 'misnested' );
+		$was = self::box( '<p><b class="x">a</b></p><p>b</p>' );
+		$this->assertTrue( Lock::refuses( $was, self::box( '<p><b class="x">a</p><p>b</p>' ) ), 'unclosed bold' );
+		$this->assertTrue( Lock::refuses( $was, self::box( '<p><b class="x">a</b><p>b</p>' ) ), 'paragraph closed by the next' );
+		$this->assertTrue( Lock::refuses( self::box( '<div class="a">X</div>' ), self::box( '<body class="dark"><div class="a">X</div>' ) ), 'body' );
+		$this->assertFalse( Lock::refuses( $was, self::box( '<p><b class="x">new</b></p><p>words</p>' ) ), 'words' );
+	}
+
+	public function test_a_style_element_stylesheet_or_font_added_is_a_change(): void {
+		$was = self::box( '<div class="a">X</div>' );
+		$this->assertTrue( Lock::refuses( $was, self::box( '<style>.wp-block-spectra-container{background:#000}</style><div class="a">X</div>' ) ), 'style' );
+		$this->assertTrue( Lock::refuses( $was, self::box( '<link rel="stylesheet" href="/x.css"><div class="a">X</div>' ) ), 'stylesheet' );
+		$this->assertTrue( Lock::refuses( $was, self::box( '<div class="a"><font color="red">X</font></div>' ) ), 'font' );
+		$was = self::box( '<style>.a{color:red}</style><div class="a">X</div>' );
+		$this->assertTrue( Lock::refuses( $was, str_replace( 'color:red', 'color:blue', $was ) ), 'css changed' );
+		$this->assertFalse( Lock::refuses( $was, str_replace( '>X<', '>Y<', $was ) ), 'words' );
 	}
 
 	public function test_moving_something_out_of_a_styled_inline_element_is_a_change(): void {

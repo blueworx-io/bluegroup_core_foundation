@@ -202,6 +202,9 @@ final class Lock {
 		),
 	);
 
+	/** Elements in a block's markup that are style whatever they carry: a style element, a script, a stylesheet and a font. */
+	const STYLE_TAGS = 'style|script|link|font';
+
 	/** Hides a Spectra block's settings sidebar while one is selected: the page lock's JavaScript sets the class. */
 	const HIDE_STYLES = 'body.blueworx-page-lock-hide-styles .block-editor-block-inspector>:not(.block-editor-block-card){display:none!important}';
 
@@ -685,12 +688,14 @@ final class Lock {
 					'slash' => $slash,
 				);
 				if ( in_array( $tag, $raw, true ) ) {
-					// What follows is text, up to this element's end tag.
+					// What follows is text, up to this element's end tag. It is kept, for a style or script whose text is the style.
+					$from = $at;
 					if ( 'plaintext' !== $tag && preg_match( '/<\/' . preg_quote( $tag, '/' ) . '(?=[ \t\n\f\r\/>])/i', $html, $end, PREG_OFFSET_CAPTURE, $at ) ) {
 						$at = $end[0][1];
 					} else {
 						$at = $len;
 					}
+					$out[ count( $out ) - 1 ]['text'] = substr( $html, $from, $at - $from );
 				}
 			} else {
 				$out[] = array(
@@ -702,6 +707,87 @@ final class Lock {
 			}
 		}
 		return $out;
+	}
+
+	/**
+	 * Whether a browser would build these tags into exactly the elements they are written as.
+	 *
+	 * Every end tag has to close the element opened last, and every element has to
+	 * be closed. A tag a browser would close something for by itself (a paragraph
+	 * before a block, a list item before the next, a link inside a link), move out of
+	 * a table or a select, or take for the page's own (a body tag) makes the markup
+	 * untidy. The block editor always writes tidy markup.
+	 *
+	 * @param array $tokens From html_tokens().
+	 * @return bool
+	 */
+	private static function tidy( $tokens ) {
+		$void  = self::words( self::VOID_ALL );
+		$stack = array();
+		foreach ( $tokens as $token ) {
+			$name = $token['name'];
+			if ( $token['end'] ) {
+				if ( ! $stack || end( $stack ) !== $name ) {
+					return false;
+				}
+				array_pop( $stack );
+				continue;
+			}
+			$top = $stack ? end( $stack ) : '';
+			if ( isset( self::words( self::IGNORED_START . '|image|isindex|plaintext|template|select' )[ $name ] ) ) {
+				return false;
+			}
+			// A start tag that closes a paragraph still open.
+			if ( in_array( 'p', $stack, true ) && isset( self::words( self::CLOSES_P . '|li|dd|dt' )[ $name ] ) ) {
+				return false;
+			}
+			// A list item still open in the same list, or a definition in the same dl.
+			$same = array(
+				'li' => array( 'li', 'ul|ol|menu' ),
+				'dd' => array( 'dd|dt', 'dl' ),
+				'dt' => array( 'dd|dt', 'dl' ),
+			);
+			if ( isset( $same[ $name ] ) ) {
+				for ( $i = count( $stack ) - 1; $i >= 0 && ! isset( self::words( $same[ $name ][1] )[ $stack[ $i ] ] ); $i-- ) {
+					if ( isset( self::words( $same[ $name ][0] )[ $stack[ $i ] ] ) ) {
+						return false;
+					}
+				}
+			}
+			// A heading straight inside a heading, an option inside an option, ruby text inside ruby text.
+			$closes = array(
+				'h1|h2|h3|h4|h5|h6' => 'h1|h2|h3|h4|h5|h6',
+				'option|optgroup'   => 'option',
+				'rb|rp|rt|rtc'      => 'rb|rp|rt|rtc',
+			);
+			foreach ( $closes as $starts => $open ) {
+				if ( isset( self::words( $starts )[ $name ] ) && isset( self::words( $open )[ $top ] ) ) {
+					return false;
+				}
+			}
+			if ( isset( self::words( 'a|button|form|nobr' )[ $name ] ) && in_array( $name, $stack, true ) ) {
+				return false;
+			}
+			// Inside a table only its own parts may start, and its parts only inside a table: anything else a browser moves.
+			$parts = array(
+				'table'    => 'caption|colgroup|col|tbody|thead|tfoot|tr|td|th|script|style',
+				'tbody'    => 'tr|td|th|script|style',
+				'thead'    => 'tr|td|th|script|style',
+				'tfoot'    => 'tr|td|th|script|style',
+				'tr'       => 'td|th|script|style',
+				'colgroup' => 'col',
+			);
+			if ( isset( $parts[ $top ] ) && ! isset( self::words( $parts[ $top ] )[ $name ] ) ) {
+				return false;
+			}
+			if ( isset( self::words( self::TABLE_PARTS )[ $name ] ) && ! ( isset( $parts[ $top ] ) && isset( self::words( $parts[ $top ] )[ $name ] ) ) ) {
+				return false;
+			}
+			if ( ! isset( $void[ $name ] ) ) {
+				$stack[] = $name;
+			}
+		}
+		return ! $stack;
 	}
 
 	/**
@@ -724,15 +810,28 @@ final class Lock {
 	private static function looks_of( $pieces ) {
 		$html = implode( '', $pieces );
 
-		// A browser reads an SVG or MathML by other rules (comments, CDATA, text elements and where the
-		// element ends all differ), so what is written there cannot be told from here. Its tags have to be
-		// exactly the same; only the words between them can change.
-		if ( preg_match( '/<(?:svg|math)(?![a-z0-9])/i', $html ) ) {
-			if ( false !== strpos( preg_replace( '/<[^>]*>/', '', $html ), '<' ) ) {
-				return array( 'unreadable', trim( $html ) );
+		// A browser reads an SVG by other rules (comments, CDATA, text elements all differ). Each one is set aside
+		// where a browser ends it, and kept exactly as written: an icon is part of the design. Our mark for where
+		// one stood gets a dash added wherever the page writes it itself, so the page cannot pass for one.
+		$svgs   = array();
+		$deep   = false;
+		$masked = self::set_aside_svgs( str_ireplace( 'bwplsv', 'bwplsv-', $html ), $svgs, $deep );
+		if ( $deep || preg_match( '/<(?:svg|math)(?![a-z0-9])/i', $masked ) ) {
+			// Too deep to follow, an SVG that never ends, or MathML: the markup has to stay exactly as it was.
+			return array( 'unreadable', trim( $html ) );
+		}
+		$tokens = self::html_tokens( $masked );
+		if ( ! self::tidy( $tokens ) ) {
+			// Tags a browser would close, move or rebuild by itself: every tag has to stay as it was, and only words may change.
+			$out = array( 'untidy' );
+			foreach ( $tokens as $token ) {
+				$attrs = $token['attrs'];
+				ksort( $attrs );
+				$out[] = ( $token['end'] ? '</' : '<' ) . $token['name'] . ( $attrs ? ' ' . json_encode( $attrs ) : '' ) . ( $token['slash'] ? '/' : '' )
+					. ( 'bwplsvg' === $token['name'] && $svgs ? ' ' . array_shift( $svgs ) : '' )
+					. ( isset( $token['text'] ) ? ' ' . $token['text'] : '' );
 			}
-			preg_match_all( '/<[^>]*>/', $html, $written );
-			return array_merge( array( 'foreign' ), $written[0] );
+			return $out;
 		}
 
 		$out    = array();
@@ -747,21 +846,25 @@ final class Lock {
 			),
 		);
 
-		foreach ( self::html_tokens( $html ) as $token ) {
+		foreach ( $tokens as $token ) {
 			$name = $token['name'];
 
 			if ( $token['end'] ) {
-				// An end tag closes the nearest open element of its name, and what was left open inside it.
-				for ( $i = count( $stack ) - 1; $i > 0; $i-- ) {
-					if ( $stack[ $i ]['tag'] === $name ) {
-						array_splice( $stack, $i );
-						break;
-					}
-				}
+				// The markup is tidy, so an end tag closes the element open last.
+				array_pop( $stack );
 				continue;
 			}
 
-			$is_block = ! in_array( $name, $inline, true );
+			$is_block = ! in_array( $name, $inline, true ) && 'bwplsvg' !== $name;
+			// An icon, a style or script element, a stylesheet and a font are style however they are written.
+			$whole = '';
+			if ( 'bwplsvg' === $name ) {
+				$whole = (string) array_shift( $svgs );
+			} elseif ( isset( self::words( self::STYLE_TAGS )[ $name ] ) ) {
+				$attrs = $token['attrs'];
+				ksort( $attrs );
+				$whole = json_encode( $attrs ) . ( isset( $token['text'] ) ? $token['text'] : '' );
+			}
 			$class    = '';
 			$style    = '';
 			if ( isset( $token['attrs']['class'] ) ) {
@@ -777,6 +880,9 @@ final class Lock {
 			}
 			if ( isset( $token['attrs']['style'] ) ) {
 				$style = rtrim( trim( preg_replace( '/\s*([:;])\s*/', '$1', preg_replace( '/\s+/', ' ', $token['attrs']['style'] ) ) ), ';' );
+			}
+			if ( '' !== $whole ) {
+				$style .= '|' . $whole;
 			}
 			$styled = '' !== $class || '' !== $style;
 			$shows  = $is_block || $styled;
