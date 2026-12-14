@@ -136,6 +136,62 @@ final class PageLockStylesTest extends TestCase {
 		$this->assertFalse( Lock::refuses( $was, $now ) );
 	}
 
+	public function test_a_style_moved_from_one_element_to_another_is_refused(): void {
+		$was = '<!-- wp:uagb/info-box --><div class="wrap" style="color:red"><p>Hi</p></div><!-- /wp:uagb/info-box -->';
+		$now = '<!-- wp:uagb/info-box --><div class="wrap"><p style="color:red">Hi</p></div><!-- /wp:uagb/info-box -->';
+		$this->assertTrue( Lock::refuses( $was, $now ) );
+	}
+
+	public function test_unquoted_attributes_are_read(): void {
+		$was = '<!-- wp:uagb/info-box --><div class=a style=color:red>Hi</div><!-- /wp:uagb/info-box -->';
+		$this->assertTrue( Lock::refuses( $was, str_replace( 'color:red', 'color:blue', $was ) ), 'unquoted style' );
+		$this->assertTrue( Lock::refuses( $was, str_replace( 'class=a', 'class=b', $was ) ), 'unquoted class' );
+		$this->assertFalse( Lock::refuses( $was, '<!-- wp:uagb/info-box --><div style=color:red class=a>New words</div><!-- /wp:uagb/info-box -->' ) );
+	}
+
+	public function test_css_that_differs_only_in_case_or_inside_a_value_is_a_change(): void {
+		$was = '<!-- wp:uagb/info-box --><div style="color:var(--Brand-Red)">Hi</div><!-- /wp:uagb/info-box -->';
+		$this->assertTrue( Lock::refuses( $was, str_replace( 'Brand-Red', 'brand-red', $was ) ) );
+		$was = '<!-- wp:uagb/info-box --><div style="margin:0 4px">Hi</div><!-- /wp:uagb/info-box -->';
+		$this->assertTrue( Lock::refuses( $was, str_replace( '0 4px', '04px', $was ) ) );
+		$this->assertFalse( Lock::refuses( $was, str_replace( 'margin:0 4px', 'margin :  0   4px ;', $was ) ) );
+	}
+
+	public function test_replacing_an_image_does_not_change_its_style(): void {
+		$was = '<!-- wp:uagb/image {"alt":"One"} --><figure class="uag-image-101 wp-image-101 round"><img src="/one.jpg" alt="One"/></figure><!-- /wp:uagb/image -->';
+		$now = '<!-- wp:uagb/image {"alt":"Two"} --><figure class="round uag-image-202 wp-image-202"><img src="/two.jpg" alt="Two"/></figure><!-- /wp:uagb/image -->';
+		$this->assertFalse( Lock::refuses( $was, $now ) );
+		$this->assertTrue( Lock::refuses( $was, str_replace( 'round', 'square', $now ) ) );
+	}
+
+	public function test_full_width_is_only_filled_in_on_a_top_level_container(): void {
+		$was = '<!-- wp:spectra/container --><div><!-- wp:spectra/container --><div></div><!-- /wp:spectra/container --></div><!-- /wp:spectra/container -->';
+		$top = str_replace( '<!-- wp:spectra/container --><div><!--', '<!-- wp:spectra/container {"align":"full"} --><div><!--', $was );
+		$this->assertFalse( Lock::refuses( $was, $top ), 'top level' );
+		$inner = str_replace( '<!-- wp:spectra/container --><div></div>', '<!-- wp:spectra/container {"align":"full"} --><div></div>', $was );
+		$this->assertTrue( Lock::refuses( $was, $inner ), 'nested' );
+		$button = '<!-- wp:spectra/button --><a>Go</a><!-- /wp:spectra/button -->';
+		$this->assertTrue( Lock::refuses( $button, str_replace( 'button --', 'button {"align":"full"} --', $button ) ), 'another block' );
+	}
+
+	public function test_a_block_id_can_be_filled_in_but_not_replaced(): void {
+		$none = '<!-- wp:uagb/info-box {"backgroundColor":"#fff"} --><div></div><!-- /wp:uagb/info-box -->';
+		$has  = '<!-- wp:uagb/info-box {"backgroundColor":"#fff","block_id":"abc12345"} --><div></div><!-- /wp:uagb/info-box -->';
+		$this->assertFalse( Lock::refuses( $none, $has ), 'filled in' );
+		$this->assertTrue( Lock::refuses( $has, str_replace( 'abc12345', 'zzz99999', $has ) ), 'replaced' );
+		$this->assertTrue( Lock::refuses( $has, $none ), 'taken off' );
+	}
+
+	public function test_a_form_save_that_only_changes_a_style_says_so(): void {
+		$this->page( 1, self::section( self::BUILT ) );
+		Lock::insert_guard( [ 'post_content' => wp_slash( self::section( [ 'backgroundColor' => 'secondary' ] ) ) ], [ 'ID' => 1 ] );
+		$this->assertStringContainsString( 'blueworx_page_locked=style', Lock::redirect_post_location( 'https://site.test/post.php?message=1', 1 ) );
+
+		$this->page( 2, self::section( self::BUILT ) );
+		Lock::insert_guard( [ 'post_content' => wp_slash( self::section( self::BUILT ) . self::section( self::BUILT ) ) ], [ 'ID' => 2 ] );
+		$this->assertStringContainsString( 'blueworx_page_locked=1', Lock::redirect_post_location( 'https://site.test/post.php?message=1', 2 ) );
+	}
+
 	public function test_the_order_of_settings_does_not_matter(): void {
 		$was = self::section( [ 'backgroundColor' => 'primary', 'layout' => [ 'type' => 'flex', 'gap' => '1' ] ] );
 		$now = self::section( [ 'layout' => [ 'gap' => '1', 'type' => 'flex' ], 'backgroundColor' => 'primary' ] );

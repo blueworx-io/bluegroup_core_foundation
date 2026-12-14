@@ -21,7 +21,8 @@ async function signIn(page, user, pass) {
   await page.fill('#user_login', user);
   await page.fill('#user_pass', pass);
   await page.click('#wp-submit');
-  await expect(page.locator('body')).toHaveClass(/wp-admin|wp-core-ui/);
+  await page.waitForURL(/\/wp-admin\//,{ timeout: 60000 });
+  await expect(page.locator('body')).toHaveClass(/wp-admin|wp-core-ui/, { timeout: 30000 });
 }
 
 async function nonceFor(page) {
@@ -34,11 +35,17 @@ async function waitForEditor(page) {
   await expect(page.frameLocator('iframe[name="editor-canvas"]').locator('.editor-styles-wrapper')).toBeVisible({ timeout: 90000 });
   await page.waitForFunction(() => window.wp && wp.data && wp.data.select('core/editor').getCurrentPostId());
   // First-run dialogs (WordPress's welcome guide, Spectra's design library)
-  // are closed with Escape until none has shown for two seconds running.
+  // are closed with Escape until none has shown for two seconds running. The
+  // "already being edited" one, shown while another login still holds the
+  // page, is answered by taking the page over.
   const dialogs = page.locator('.components-modal__screen-overlay, [class*="design-library"], [class*="DesignLibrary"]');
+  const takeOver = page.getByRole('link', { name: 'Take over' });
   let clearFor = 0;
   for (let i = 0; i < 20 && clearFor < 2; i++) {
-    if (await dialogs.first().isVisible()) {
+    if (await takeOver.isVisible()) {
+      clearFor = 0;
+      await takeOver.click();
+    } else if (await dialogs.first().isVisible()) {
       clearFor = 0;
       await page.keyboard.press('Escape');
     } else {
@@ -46,12 +53,16 @@ async function waitForEditor(page) {
     }
     await page.waitForTimeout(1000);
   }
+  // Taking a page over reloads it.
+  await expect(page.frameLocator('iframe[name="editor-canvas"]').locator('.editor-styles-wrapper')).toBeVisible({ timeout: 90000 });
+  await page.waitForFunction(() => window.wp && wp.data && wp.data.select('core/editor').getCurrentPostId());
 }
 
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(300000);
   const context = await browser.newContext({ storageState: undefined });
   const page = await context.newPage();
+  page.setDefaultTimeout(60000);
   await signIn(page, USER, PASS);
   await context.storageState({ path: AUTH_STATE });
   const nonce = await nonceFor(page);
@@ -67,13 +78,9 @@ test.beforeAll(async ({ browser }) => {
   }
 
   // Spectra sends the first administrator screen after it is switched on to
-  // its welcome setup. Leave that behind before the editor is opened.
-  await page.goto('/wp-admin/index.php');
-  const exitSetup = page.getByRole('button', { name: 'Exit setup' });
-  if (await exitSetup.isVisible({ timeout: 10000 }).catch(() => false)) {
-    await exitSetup.click();
-    await page.waitForTimeout(2000);
-  }
+  // its welcome setup. Take that redirect here, without opening the setup
+  // page, so the editor is not sent there later.
+  await page.request.get('/wp-admin/index.php', { maxRedirects: 0, timeout: 60000 });
 
   const stamp = Date.now();
   client = { login: `pw-spectra-${stamp}`, password: `pw-spectra-${stamp}!Aa` };
@@ -196,6 +203,8 @@ test('a client can change the words, link and visibility of a Spectra block', as
 });
 
 test('a client sees no style controls on a Spectra block, and an administrator does', async ({ page, browser }) => {
+  // Two editors with Spectra loaded, one after the other.
+  test.setTimeout(300000);
   const settingsOf = async (p) => {
     await waitForEditor(p);
     await p.evaluate(() => {
@@ -217,7 +226,34 @@ test('a client sees no style controls on a Spectra block, and an administrator d
   await cp.goto(`/wp-admin/post.php?post=${built.id}&action=edit`);
   expect(await settingsOf(cp), 'visible controls for a client').toBe(0);
   await expect(cp.locator('body')).toHaveClass(/blueworx-page-lock-hide-styles/);
+
+  // Showing and hiding is still theirs: a button in the block's toolbar.
+  // WordPress may still say an administrator is editing the page, a little
+  // after it opens; if it does, take the page over.
+  const showHide = cp.getByRole('button', { name: 'Show or hide' });
+  await expect(async () => {
+    const takeOver = cp.getByRole('link', { name: 'Take over' });
+    if (await takeOver.isVisible()) {
+      await takeOver.click();
+    }
+    // Taking over reloads the page, which leaves nothing selected.
+    await cp.evaluate(() => {
+      const [container] = wp.data.select('core/block-editor').getBlocks();
+      wp.data.dispatch('core/block-editor').selectBlock(container.clientId);
+    });
+    await expect(showHide).toBeVisible({ timeout: 3000 });
+  }).toPass({ timeout: 120000 });
+  await showHide.click();
+  await cp.getByRole('checkbox', { name: 'Hide on mobile' }).check();
+  const hidden = await cp.evaluate(async () => {
+    await wp.data.dispatch('core/editor').savePost();
+    return wp.data.select('core/editor').didPostSaveRequestSucceed();
+  });
+  expect(hidden).toBe(true);
   await context.close();
+  const adminNonce = await nonceFor(page);
+  expect(await savedContent(page, adminNonce)).toContain('"hideOnMobile":true');
+  expect((await save(page, adminNonce, built.raw)).ok()).toBeTruthy();
 
   await page.goto(`/wp-admin/post.php?post=${built.id}&action=edit`);
   expect(await settingsOf(page), 'visible controls for an administrator').toBeGreaterThan(0);
@@ -226,6 +262,7 @@ test('a client sees no style controls on a Spectra block, and an administrator d
 });
 
 test('a client can still type words into a Spectra block in the editor and save', async ({ page, browser }) => {
+  test.setTimeout(300000);
   const { context, page: cp } = await asClient(browser);
   await cp.goto(`/wp-admin/post.php?post=${built.id}&action=edit`);
   await waitForEditor(cp);

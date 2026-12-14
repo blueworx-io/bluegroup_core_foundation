@@ -5,7 +5,8 @@
  * locked page, sees a plain line saying what they can still change, and the
  * page structure panel opens so they can jump to any section. Once the page
  * has its layout, the settings sidebar of a Spectra block is hidden for them
- * too: its colours, spacing, fonts and layout would be refused by the server.
+ * too, apart from a toolbar button to show or hide it: its colours, spacing, fonts and
+ * layout would be refused by the server.
  * Plain JavaScript on the React WordPress already loads: no build step.
  */
 ( function () {
@@ -63,6 +64,72 @@
 				last = hide;
 				document.body.classList.toggle( styleClass, hide );
 			}
+		} );
+	}
+
+	// Showing and hiding a block is still theirs to change, so a button in the
+	// block's own toolbar offers it while the rest of the sidebar is hidden.
+	// Spectra 3 keeps it in responsiveConditions; its older blocks in three
+	// flags of their own.
+	function VisibilityControl( props ) {
+		var legacy = String( props.name ).split( '/' )[ 0 ] === 'uagb';
+		var rows = [
+			[ 'hideOnDesktop', 'UAGHideDesktop', config.copy.hideDesktop ],
+			[ 'hideOnTablet', 'UAGHideTab', config.copy.hideTablet ],
+			[ 'hideOnMobile', 'UAGHideMob', config.copy.hideMobile ],
+		];
+		var current = props.attributes.responsiveConditions || {};
+		return h(
+			wp.blockEditor.BlockControls,
+			{ group: 'other' },
+			h( wp.components.Dropdown, {
+				className: 'blueworx-page-lock-visibility',
+				popoverProps: { placement: 'bottom-start' },
+				renderToggle: function ( state ) {
+					return h( wp.components.ToolbarButton, {
+						icon: 'visibility',
+						label: config.copy.visibility,
+						onClick: state.onToggle,
+						isPressed: state.isOpen,
+						'aria-expanded': state.isOpen,
+					} );
+				},
+				renderContent: function () {
+					return h(
+						'div',
+						{ className: 'blueworx-page-lock-visibility__content', style: { padding: '12px', minWidth: '220px' } },
+						rows.map( function ( row ) {
+							return h( wp.components.ToggleControl, {
+								key: row[ 0 ],
+								__nextHasNoMarginBottom: true,
+								label: row[ 2 ],
+								checked: !! ( legacy ? props.attributes[ row[ 1 ] ] : current[ row[ 0 ] ] ),
+								onChange: function ( value ) {
+									var next = {};
+									if ( legacy ) {
+										next[ row[ 1 ] ] = !! value;
+									} else {
+										next.responsiveConditions = Object.assign( {}, current );
+										next.responsiveConditions[ row[ 0 ] ] = !! value;
+									}
+									props.setAttributes( next );
+								},
+							} );
+						} )
+					);
+				},
+			} )
+		);
+	}
+
+	if ( wp.hooks && wp.blockEditor && wp.blockEditor.BlockControls ) {
+		wp.hooks.addFilter( 'editor.BlockEdit', 'blueworx-page-lock/visibility', function ( BlockEdit ) {
+			return function ( props ) {
+				if ( ! hidingStyles || ! props.isSelected || ! keepsStyle( props.name ) ) {
+					return h( BlockEdit, props );
+				}
+				return h( wp.element.Fragment, null, h( BlockEdit, props ), h( VisibilityControl, props ) );
+			};
 		} );
 	}
 

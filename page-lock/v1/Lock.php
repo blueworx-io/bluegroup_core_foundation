@@ -180,19 +180,26 @@ final class Lock {
 		'currentTab',
 		'activeAccordion',
 		'variationSelected',
-		'block_id',
 		'classMigrate',
-		'spectraId',
 	);
 
 	/**
-	 * What Spectra's editor fills in by itself when it opens a block that was saved
-	 * without it, so a page written by a tool is not refused the first time a client
-	 * opens and saves it. Only that exact value, only where the block had none.
+	 * A block's own id, which Spectra's styles are matched to. Its editor fills one
+	 * in when it opens a block saved without, so a page written by a tool is not
+	 * refused the first time a client saves it; an id the block already has cannot
+	 * be replaced, or the styles written for it would no longer match.
+	 */
+	const FILLED_IN = array( 'block_id', 'spectraId' );
+
+	/**
+	 * What Spectra's editor sets by itself on a top-level container that was saved
+	 * without it. Only that exact value, only there, only where the block had none.
 	 */
 	const EDITOR_ADDS = array(
-		'align'             => 'full',
-		'isBlockRootParent' => true,
+		'spectra/container' => array(
+			'align'             => 'full',
+			'isBlockRootParent' => true,
+		),
 	);
 
 	/** Hides a Spectra block's settings sidebar while one is selected: the page lock's JavaScript sets the class. */
@@ -235,6 +242,13 @@ final class Lock {
 	 * @var int
 	 */
 	private static $dropped = 0;
+
+	/**
+	 * Why that save was put back: the message to give.
+	 *
+	 * @var string
+	 */
+	private static $dropped_why = '';
 
 	/**
 	 * Adds every hook.
@@ -513,7 +527,7 @@ final class Lock {
 		if ( ! $was['children'] ) {
 			return false;
 		}
-		return self::restyled( $was, $now, self::style_namespaces(), self::content_attributes() );
+		return self::restyled( $was, $now, self::style_namespaces(), self::content_attributes(), true );
 	}
 
 	/**
@@ -523,9 +537,10 @@ final class Lock {
 	 * @param array    $now        Block being saved.
 	 * @param string[] $namespaces Namespaces whose style is kept.
 	 * @param string[] $content    Settings that may change.
+	 * @param bool     $top        Whether the blocks are straight on the page.
 	 * @return bool
 	 */
-	private static function restyled( $was, $now, $namespaces, $content ) {
+	private static function restyled( $was, $now, $namespaces, $content, $top = false ) {
 		foreach ( $now['children'] as $i => $child ) {
 			if ( ! isset( $was['children'][ $i ] ) ) {
 				continue;
@@ -535,8 +550,16 @@ final class Lock {
 				$before = self::styles_of( $old['attrs'], $content );
 				$after  = self::styles_of( $child['attrs'], $content );
 				if ( is_array( $before ) && is_array( $after ) ) {
-					foreach ( self::EDITOR_ADDS as $key => $value ) {
-						if ( ! array_key_exists( $key, $before ) && array_key_exists( $key, $after ) && $after[ $key ] === $value ) {
+					$fills = self::FILLED_IN;
+					$adds  = array();
+					if ( $top && isset( self::EDITOR_ADDS[ $child['name'] ] ) ) {
+						$adds = self::EDITOR_ADDS[ $child['name'] ];
+					}
+					foreach ( $after as $key => $value ) {
+						if ( array_key_exists( $key, $before ) ) {
+							continue;
+						}
+						if ( ( in_array( $key, $fills, true ) && is_string( $value ) && '' !== $value ) || ( array_key_exists( $key, $adds ) && $adds[ $key ] === $value ) ) {
 							unset( $after[ $key ] );
 						}
 					}
@@ -546,7 +569,7 @@ final class Lock {
 					return true;
 				}
 			}
-			if ( self::restyled( $old, $child, $namespaces, $content ) ) {
+			if ( self::restyled( $old, $child, $namespaces, $content, false ) ) {
 				return true;
 			}
 		}
@@ -554,9 +577,14 @@ final class Lock {
 	}
 
 	/**
-	 * The classes and inline styles written in a block's own markup, in the order they come.
+	 * The classes and inline style of each element written in a block's own markup, in the order they come.
 	 *
-	 * Words, links and images do not have either, so they can change freely.
+	 * An element is listed with its tag, so a style moved to another element is a
+	 * change. Elements with neither are left out, so words, links and images can
+	 * change freely. Quoted and unquoted attributes are read, and only formatting
+	 * that cannot change the result is ignored: the order of classes, spaces
+	 * around the colons and semicolons of a style, and the class WordPress and
+	 * Spectra give an image for the file it shows.
 	 *
 	 * @param string[] $pieces Pieces of markup from read(), the block's own, around its children.
 	 * @return string[]
@@ -564,22 +592,36 @@ final class Lock {
 	private static function looks_of( $pieces ) {
 		$out = array();
 		foreach ( $pieces as $piece ) {
-			preg_match_all( '/<[a-z][^<>]*>/i', $piece, $tags );
-			foreach ( $tags[0] as $tag ) {
-				preg_match_all( '/[\s"\'](class|style)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/i', $tag, $attrs, PREG_SET_ORDER );
+			preg_match_all( '/<([a-z][^\s\/>]*)((?:[^<>"\']|"[^"]*"|\'[^\']*\')*)>/i', $piece, $tags, PREG_SET_ORDER );
+			foreach ( $tags as $tag ) {
+				$class = '';
+				$style = '';
+				$seen  = array();
+				preg_match_all( '/(?:^|[\s"\'\/])(class|style)\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'>]+))/i', $tag[2], $attrs, PREG_SET_ORDER );
 				foreach ( $attrs as $attr ) {
-					$name  = strtolower( $attr[1] );
-					$value = isset( $attr[3] ) ? $attr[3] : $attr[2];
+					$name = strtolower( $attr[1] );
+					// A browser reads the first of an attribute written twice.
+					if ( isset( $seen[ $name ] ) ) {
+						continue;
+					}
+					$seen[ $name ] = true;
+					$value         = ( isset( $attr[4] ) ? $attr[4] : '' ) . ( isset( $attr[3] ) ? $attr[3] : '' ) . $attr[2];
 					if ( 'class' === $name ) {
 						$classes = preg_split( '/\s+/', trim( $value ), -1, PREG_SPLIT_NO_EMPTY );
+						$classes = array_filter(
+							$classes,
+							function ( $name ) {
+								return ! preg_match( '/^(?:wp-image|uag-image)-\d+$/', $name );
+							}
+						);
 						sort( $classes );
-						$value = implode( ' ', $classes );
+						$class = implode( ' ', $classes );
 					} else {
-						$value = rtrim( strtolower( preg_replace( '/\s+/', '', $value ) ), ';' );
+						$style = rtrim( trim( preg_replace( '/\s*([:;])\s*/', '$1', preg_replace( '/\s+/', ' ', $value ) ) ), ';' );
 					}
-					if ( '' !== $value ) {
-						$out[] = $name . '=' . $value;
-					}
+				}
+				if ( '' !== $class || '' !== $style ) {
+					$out[] = strtolower( $tag[1] ) . '|' . $class . '|' . $style;
 				}
 			}
 		}
@@ -2702,9 +2744,11 @@ final class Lock {
 		$content = wp_unslash( $data['post_content'] );
 		if ( $post_id && self::applies( $post_id ) ) {
 			$existing = get_post( $post_id );
-			if ( $existing && self::refuses( $existing->post_content, $content ) && ! self::restores( $existing, $content ) ) {
+			$why      = $existing ? self::reason( $existing->post_content, $content ) : '';
+			if ( '' !== $why && ! self::restores( $existing, $content ) ) {
 				$data['post_content'] = wp_slash( $existing->post_content );
 				self::$dropped        = $post_id;
+				self::$dropped_why    = $why;
 				return $data;
 			}
 		}
@@ -2734,7 +2778,8 @@ final class Lock {
 	public static function redirect_post_location( $location, $post_id ) {
 		if ( self::$dropped && self::$dropped === (int) $post_id ) {
 			self::$dropped = 0;
-			$location      = add_query_arg( 'blueworx_page_locked', '1', remove_query_arg( 'message', $location ) );
+			// 'style' says the sections were fine and a Spectra block's style was not.
+			$location = add_query_arg( 'blueworx_page_locked', self::style_message() === self::$dropped_why ? 'style' : '1', remove_query_arg( 'message', $location ) );
 		}
 		return $location;
 	}
@@ -2761,7 +2806,9 @@ final class Lock {
 		if ( empty( $_GET['blueworx_page_locked'] ) ) {
 			return;
 		}
-		echo '<div class="notice notice-error"><p>' . esc_html( self::message() ) . '</p></div>';
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only picks which message to show.
+		$message = 'style' === $_GET['blueworx_page_locked'] ? self::style_message() : self::message();
+		echo '<div class="notice notice-error"><p>' . esc_html( $message ) . '</p></div>';
 	}
 
 	/**
@@ -2854,7 +2901,7 @@ final class Lock {
 		wp_enqueue_script(
 			'blueworx-page-lock',
 			self::$url . 'v1/page-lock.js',
-			array( 'wp-plugins', 'wp-editor', 'wp-components', 'wp-data', 'wp-element' ),
+			array( 'wp-plugins', 'wp-editor', 'wp-components', 'wp-data', 'wp-element', 'wp-hooks', 'wp-block-editor' ),
 			self::$version,
 			true
 		);
@@ -2878,6 +2925,10 @@ final class Lock {
 					'help'     => __( 'Everyone else can change the words, images and links on this page, but not add, move or remove sections.', 'blueworx-page-lock' ),
 					'unlocked' => __( 'Anyone who can edit this page can change its sections.', 'blueworx-page-lock' ),
 					'locked'   => __( 'This page is locked. You can change its words, images and links, but not add, move or remove sections.', 'blueworx-page-lock' ),
+					'visibility'  => __( 'Show or hide', 'blueworx-page-lock' ),
+					'hideDesktop' => __( 'Hide on desktop', 'blueworx-page-lock' ),
+					'hideTablet'  => __( 'Hide on tablet', 'blueworx-page-lock' ),
+					'hideMobile'  => __( 'Hide on mobile', 'blueworx-page-lock' ),
 				),
 			)
 		);
