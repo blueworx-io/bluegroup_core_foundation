@@ -200,13 +200,17 @@ test('a client gets the simple editor on a locked page', async ({ page, browser 
   expect(await savedContent(page, await nonceFor(page), post.id)).toContain('Typed by the client');
 });
 
-test('a client is offered only section blocks on an empty page', async ({ page, browser }) => {
+test('a client is offered only approved blocks on an empty page', async ({ page, browser }) => {
   const { context, page: cp, nonce } = await asClient(browser);
   const post = await createPage(cp, nonce, '');
   await openEditor(cp, post.id);
   const allowed = await cp.evaluate(() => wp.data.select('core/block-editor').getSettings().allowedBlockTypes);
   expect(allowed).toContain('bwx/section-hero');
-  expect(allowed.filter((name) => name.startsWith('core/'))).toEqual([]);
+  expect(allowed).toContain('core/paragraph');
+  // Approved: standard WordPress blocks, Spectra, SureForms and the site's own. Nothing that runs raw code.
+  expect(allowed).not.toContain('core/html');
+  expect(allowed).not.toContain('core/shortcode');
+  expect(allowed.filter((name) => !/^(core|spectra|srfm|bwx|blueworx)\//.test(name))).toEqual([]);
   const templateLock = await cp.evaluate(() => wp.data.select('core/block-editor').getSettings().templateLock);
   expect(templateLock).toBeFalsy();
   await context.close();
@@ -237,9 +241,10 @@ test('a client who adds a page from the Add Page screen gets all four: locked, s
       listView: listView(),
     };
   });
-  // 2. Only the site's own sections.
+  // 2. Only the approved blocks.
   expect(state.allowed).toContain('bwx/section-hero');
-  expect(state.allowed.filter((name) => name.startsWith('core/'))).toEqual([]);
+  expect(state.allowed).not.toContain('core/html');
+  expect(state.allowed.filter((name) => !/^(core|spectra|srfm|bwx|blueworx)\//.test(name))).toEqual([]);
   // 3. No code view.
   expect(state.code).toBe(false);
   // 4. The page structure panel is open.
@@ -416,4 +421,123 @@ test('a client can restore a revision that only changes words, and is told when 
   await expect(cp.locator('body')).toContainText('This page is locked');
   await context.close();
   expect(await savedContent(page, nonce, post.id)).toBe(longer);
+});
+
+// A standard page: words, a link and an image are the client's; the buttons,
+// the columns and the list's place on the page are not. (A list's items are
+// the client's too: the server tests cover them.)
+const IMG = '<!-- wp:image {"id":0} --><figure class="wp-block-image"><img src="/old.jpg" alt="Old alt"/></figure><!-- /wp:image -->';
+const BUTTON = (n) => `<!-- wp:button {"url":"/${n}"} --><div class="wp-block-button"><a class="wp-block-button__link wp-element-button" href="/${n}">Button ${n}</a></div><!-- /wp:button -->`;
+const STANDARD =
+  '<!-- wp:heading --><h2 class="wp-block-heading">Welcome words</h2><!-- /wp:heading -->' +
+  '<!-- wp:paragraph --><p>Read <a href="/old-link">more</a></p><!-- /wp:paragraph -->' +
+  IMG +
+  '<!-- wp:buttons --><div class="wp-block-buttons">' + BUTTON('one') + BUTTON('two') + '</div><!-- /wp:buttons -->' +
+  '<!-- wp:columns --><div class="wp-block-columns">' +
+  '<!-- wp:column --><div class="wp-block-column"><!-- wp:paragraph --><p>Card A</p><!-- /wp:paragraph --></div><!-- /wp:column -->' +
+  '<!-- wp:column --><div class="wp-block-column"><!-- wp:paragraph --><p>Card B</p><!-- /wp:paragraph --></div><!-- /wp:column -->' +
+  '</div><!-- /wp:columns -->';
+
+test('a client can change words, an image and a link on a standard page, but cannot add, move or remove anything', async ({ page, browser }) => {
+  const nonce = await nonceFor(page);
+  const post = await createPage(page, nonce, STANDARD);
+  const { context, page: cp } = await asClient(browser);
+  const canvas = await openEditor(cp, post.id);
+  await expect.poll(() => cp.evaluate(() => wp.data.select('core/block-editor').getSettings().templateLock)).toBe('all');
+
+  // Nothing can be added, moved or removed: the editor says so, and refuses when tried.
+  const before = await cp.evaluate(() => {
+    const be = wp.data.select('core/block-editor');
+    const all = be.getBlocks();
+    const buttons = all.find((b) => b.name === 'core/buttons');
+    const columns = all.find((b) => b.name === 'core/columns');
+    return {
+      canAdd: be.canInsertBlockType('core/paragraph'),
+      canAddButton: be.canInsertBlockType('core/button', buttons.clientId),
+      canRemoveButton: be.canRemoveBlocks([buttons.innerBlocks[0].clientId]),
+      canMoveButton: be.canMoveBlocks([buttons.innerBlocks[0].clientId]),
+      canRemoveColumn: be.canRemoveBlocks([columns.innerBlocks[0].clientId]),
+      canMoveColumn: be.canMoveBlocks([columns.innerBlocks[1].clientId]),
+      canMoveHeading: be.canMoveBlocks([all[0].clientId]),
+      canRemoveHeading: be.canRemoveBlocks([all[0].clientId]),
+      names: JSON.stringify(wp.data.select('core/block-editor').getBlocks().map((b) => [b.name, b.innerBlocks.length])),
+    };
+  });
+  expect(before.canAdd).toBe(false);
+  expect(before.canAddButton).toBe(false);
+  expect(before.canRemoveButton).toBe(false);
+  expect(before.canMoveButton).toBe(false);
+  expect(before.canRemoveColumn).toBe(false);
+  expect(before.canMoveColumn).toBe(false);
+  expect(before.canMoveHeading).toBe(false);
+  expect(before.canRemoveHeading).toBe(false);
+  await expect(cp.locator('.editor-document-tools__inserter-toggle, .edit-post-header-toolbar__inserter-toggle')).toBeHidden();
+
+  const tried = await cp.evaluate(() => {
+    const be = wp.data.select('core/block-editor');
+    const d = wp.data.dispatch('core/block-editor');
+    const buttons = be.getBlocks().find((b) => b.name === 'core/buttons');
+    d.insertBlocks([wp.blocks.createBlock('core/paragraph', { content: 'Sneaked in' })]);
+    d.insertBlocks([wp.blocks.createBlock('core/button', { text: 'Third' })], 2, buttons.clientId);
+    d.removeBlocks([buttons.innerBlocks[0].clientId]);
+    d.moveBlocksDown([buttons.innerBlocks[0].clientId], buttons.clientId);
+    d.moveBlocksUp([be.getBlocks()[1].clientId]);
+    return JSON.stringify(be.getBlocks().map((b) => [b.name, b.innerBlocks.length]));
+  });
+  expect(tried).toBe(before.names);
+
+  // Words: typed into the page.
+  const heading = canvas.locator('h2').first();
+  await heading.click();
+  await cp.keyboard.press('Control+A');
+  await cp.keyboard.type('Words typed by the client');
+
+  // An image and its alt text, and a link.
+  await cp.evaluate(() => {
+    const be = wp.data.select('core/block-editor');
+    const d = wp.data.dispatch('core/block-editor');
+    const blocks = be.getBlocks();
+    const image = blocks.find((b) => b.name === 'core/image');
+    d.updateBlockAttributes(image.clientId, { url: '/new.jpg', alt: 'New alt text' });
+    const buttons = blocks.find((b) => b.name === 'core/buttons');
+    d.updateBlockAttributes(buttons.innerBlocks[0].clientId, { url: '/new-link', text: 'New button words' });
+    const para = blocks.find((b) => b.name === 'core/paragraph');
+    d.updateBlockAttributes(para.clientId, { content: 'Read <a href="/new-paragraph-link">the lot</a>' });
+  });
+  const saved = await cp.evaluate(async () => {
+    await wp.data.dispatch('core/editor').savePost();
+    return wp.data.select('core/editor').didPostSaveRequestSucceed();
+  });
+  expect(saved).toBe(true);
+  await context.close();
+
+  const raw = await savedContent(page, nonce, post.id);
+  expect(raw).toContain('Words typed by the client');
+  expect(raw).toContain('/new.jpg');
+  expect(raw).toContain('New alt text');
+  expect(raw).toContain('/new-link');
+  expect(raw).toContain('New button words');
+  expect(raw).toContain('/new-paragraph-link');
+  expect(raw).not.toContain('Sneaked in');
+  expect((raw.match(/<!-- wp:button /g) || []).length).toBe(2);
+  expect((raw.match(/<!-- wp:column /g) || []).length).toBe(2);
+});
+
+test('the server refuses a client who adds, moves or removes buttons or columns on a standard page', async ({ page, browser }) => {
+  const nonce = await nonceFor(page);
+  const post = await createPage(page, nonce, STANDARD);
+  const { context, page: cp, nonce: clientNonce } = await asClient(browser);
+  const save = (content) => cp.request.post(`/wp-json/wp/v2/pages/${post.id}`, { headers: { 'X-WP-Nonce': clientNonce }, data: { content } });
+  const column = '<!-- wp:column --><div class="wp-block-column"><!-- wp:paragraph --><p>Card B</p><!-- /wp:paragraph --></div><!-- /wp:column -->';
+
+  expect((await save(STANDARD.replace(BUTTON('two'), BUTTON('two') + BUTTON('three')))).status()).toBe(403);
+  expect((await save(STANDARD.replace(BUTTON('two'), ''))).status()).toBe(403);
+  expect((await save(STANDARD.replace(BUTTON('one') + BUTTON('two'), BUTTON('two') + BUTTON('one')))).status()).toBe(403);
+  expect((await save(STANDARD.replace(column, column + column))).status()).toBe(403);
+  expect((await save(STANDARD.replace(column, ''))).status()).toBe(403);
+
+  // Words, links, images and alt text save.
+  const changed = await save(STANDARD.replace('Welcome words', 'New words').replace('/old-link', '/other').replace('/old.jpg', '/other.jpg').replace('Old alt', 'Other alt'));
+  expect(changed.ok(), await changed.text()).toBeTruthy();
+  await context.close();
 });

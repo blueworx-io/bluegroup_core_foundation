@@ -1,0 +1,202 @@
+<?php
+namespace Blueworx\PageLock\Tests;
+
+use PHPUnit\Framework\TestCase;
+use Blueworx\PageLock\v1\Lock;
+
+/**
+ * The blocks a locked page offers, and what a client may and may not change on
+ * a standard WordPress page and on a Spectra page (decision 2 of the Spectra
+ * plan): words, links, images, alt text, show/hide, and list items are theirs;
+ * buttons, cards and columns are not.
+ */
+final class PageLockApprovedBlocksTest extends TestCase {
+
+	/** A standard page: a group with a heading, a button row, columns with cards, an image and a list. */
+	const STANDARD = '<!-- wp:group {"layout":{"type":"constrained"}} --><div class="wp-block-group">'
+		. '<!-- wp:heading --><h2>Welcome</h2><!-- /wp:heading -->'
+		. '<!-- wp:buttons --><div class="wp-block-buttons">'
+		. '<!-- wp:button {"url":"/one"} --><div class="wp-block-button"><a class="wp-block-button__link" href="/one">One</a></div><!-- /wp:button -->'
+		. '<!-- wp:button {"url":"/two"} --><div class="wp-block-button"><a class="wp-block-button__link" href="/two">Two</a></div><!-- /wp:button -->'
+		. '</div><!-- /wp:buttons -->'
+		. '<!-- wp:columns --><div class="wp-block-columns">'
+		. '<!-- wp:column --><div class="wp-block-column"><!-- wp:paragraph --><p>Card A</p><!-- /wp:paragraph --></div><!-- /wp:column -->'
+		. '<!-- wp:column --><div class="wp-block-column"><!-- wp:paragraph --><p>Card B</p><!-- /wp:paragraph --></div><!-- /wp:column -->'
+		. '</div><!-- /wp:columns -->'
+		. '<!-- wp:image {"id":5} --><figure class="wp-block-image"><img src="a.jpg" alt="Old"/></figure><!-- /wp:image -->'
+		. '<!-- wp:list --><ul class="wp-block-list">'
+		. '<!-- wp:list-item --><li>First</li><!-- /wp:list-item -->'
+		. '<!-- wp:list-item --><li>Second</li><!-- /wp:list-item -->'
+		. '</ul><!-- /wp:list -->'
+		. '</div><!-- /wp:group -->';
+
+	/** A Spectra page: a container holding a text block, a buttons row, two cards and an icon list. */
+	const SPECTRA = '<!-- wp:spectra/container {"spectraId":"c1"} --><div class="spectra-container">'
+		. '<!-- wp:spectra/text {"content":"Hello"} --><p>Hello</p><!-- /wp:spectra/text -->'
+		. '<!-- wp:spectra/buttons --><div>'
+		. '<!-- wp:spectra/button {"url":"/a","label":"A"} /-->'
+		. '<!-- wp:spectra/button {"url":"/b","label":"B"} /-->'
+		. '</div><!-- /wp:spectra/buttons -->'
+		. '<!-- wp:spectra/container {"spectraId":"card1"} --><div><!-- wp:spectra/text {"content":"Card 1"} --><p>Card 1</p><!-- /wp:spectra/text --></div><!-- /wp:spectra/container -->'
+		. '<!-- wp:spectra/container {"spectraId":"card2"} --><div><!-- wp:spectra/text {"content":"Card 2"} --><p>Card 2</p><!-- /wp:spectra/text --></div><!-- /wp:spectra/container -->'
+		. '<!-- wp:spectra/list --><ul>'
+		. '<!-- wp:spectra/list-item {"text":"One"} /-->'
+		. '<!-- wp:spectra/list-item {"text":"Two"} /-->'
+		. '</ul><!-- /wp:spectra/list -->'
+		. '</div><!-- /wp:spectra/container -->';
+
+	protected function setUp(): void {
+		bwpe_stub_reset();
+		$GLOBALS['bwpl_removed']       = [];
+		$GLOBALS['bwpl_blocks']        = [];
+		$GLOBALS['bwpl_revisions']     = [];
+		$GLOBALS['bwpl_wpautop_fails'] = [];
+	}
+
+	/** Both sample pages, the way the tests below need them. */
+	public function sample_pages(): array {
+		return [
+			'standard page' => [ self::STANDARD ],
+			'Spectra page'  => [ self::SPECTRA ],
+		];
+	}
+
+	// The approved list.
+
+	public function test_a_client_is_offered_standard_spectra_sureforms_and_site_blocks_only(): void {
+		$GLOBALS['bwpl_blocks'] = [
+			'core/paragraph', 'core/image', 'core/html', 'core/shortcode', 'core/freeform',
+			'spectra/container', 'srfm/form', 'bwx/section-hero', 'blueworx/section-steps',
+			'uagb/container', 'surecart/buy-button', 'someplugin/thing',
+		];
+		$GLOBALS['bwpe_stub']['posts'][1] = [ 'ID' => 1, 'post_type' => 'page', 'post_content' => '' ];
+		$GLOBALS['bwpe_stub']['meta'][1][ Lock::META ] = '1';
+
+		$this->assertSame(
+			[ 'core/paragraph', 'core/image', 'spectra/container', 'srfm/form', 'bwx/section-hero', 'blueworx/section-steps' ],
+			Lock::allowed_blocks( true, (object) [ 'post' => get_post( 1 ) ] )
+		);
+	}
+
+	public function test_a_site_adds_its_own_block_namespace_with_the_filter(): void {
+		$GLOBALS['bwpe_stub']['filters']['blueworx_page_lock_section_namespaces'] = [ 'acme' ];
+		$this->assertSame(
+			[ 'core/paragraph', 'acme/hero' ],
+			Lock::section_blocks( [ 'core/paragraph', 'bwx/section-hero', 'acme/hero', 'other/thing' ] )
+		);
+	}
+
+	public function test_a_name_with_no_namespace_is_never_offered(): void {
+		$this->assertSame( [], Lock::section_blocks( [ 'paragraph', '' ] ) );
+	}
+
+	// What a client may change, on both sample pages.
+
+	/** @dataProvider sample_pages */
+	public function test_words_links_images_alt_text_and_show_hide_can_change( string $page ): void {
+		$new = $page;
+		$new = str_replace( array( 'Welcome', 'Hello', 'Card A', 'Card 1' ), array( 'Hi', 'Hi', 'New A', 'New 1' ), $new );
+		$new = str_replace( array( '"url":"/one"', 'href="/one"', '"url":"/a"' ), array( '"url":"/new"', 'href="/new"', '"url":"/new"' ), $new );
+		$new = str_replace( array( 'src="a.jpg" alt="Old"', '{"id":5}' ), array( 'src="b.jpg" alt="New alt"', '{"id":9}' ), $new );
+		$new = str_replace( array( '{"spectraId":"c1"}', '{"spectraId":"card1"}' ), array( '{"spectraId":"c1","hideOnMobile":true}', '{"spectraId":"card1","hideOnTablet":true}' ), $new );
+		$this->assertNotSame( $page, $new );
+		$this->assertFalse( Lock::refuses( $page, $new ) );
+	}
+
+	/** @dataProvider sample_pages */
+	public function test_nothing_changes_nothing_is_refused( string $page ): void {
+		$this->assertFalse( Lock::refuses( $page, $page ) );
+	}
+
+	/** @dataProvider sample_pages */
+	public function test_a_client_cannot_add_a_container_block_to_the_page( string $page ): void {
+		$extra = '<!-- wp:paragraph --><p>Sneaked in</p><!-- /wp:paragraph -->';
+		$this->assertTrue( Lock::refuses( $page, $page . $extra ) );
+		$this->assertTrue( Lock::refuses( $page, $extra . $page ) );
+	}
+
+	public function test_buttons_cards_and_columns_cannot_be_added_moved_or_removed_on_a_standard_page(): void {
+		$page   = self::STANDARD;
+		$button = '<!-- wp:button {"url":"/two"} --><div class="wp-block-button"><a class="wp-block-button__link" href="/two">Two</a></div><!-- /wp:button -->';
+		$column = '<!-- wp:column --><div class="wp-block-column"><!-- wp:paragraph --><p>Card B</p><!-- /wp:paragraph --></div><!-- /wp:column -->';
+		// A third button, a third column.
+		$this->assertTrue( Lock::refuses( $page, str_replace( $button, $button . $button, $page ) ) );
+		$this->assertTrue( Lock::refuses( $page, str_replace( $column, $column . $column, $page ) ) );
+		// A button, a column removed.
+		$this->assertTrue( Lock::refuses( $page, str_replace( $button, '', $page ) ) );
+		$this->assertTrue( Lock::refuses( $page, str_replace( $column, '', $page ) ) );
+		// A card's contents removed, or a block added inside a card.
+		$this->assertTrue( Lock::refuses( $page, str_replace( '<!-- wp:paragraph --><p>Card A</p><!-- /wp:paragraph -->', '', $page ) ) );
+		$this->assertTrue( Lock::refuses( $page, str_replace( 'Card A</p><!-- /wp:paragraph -->', 'Card A</p><!-- /wp:paragraph --><!-- wp:paragraph --><p>More</p><!-- /wp:paragraph -->', $page ) ) );
+		// The two buttons swapped round.
+		$one  = '<!-- wp:button {"url":"/one"} --><div class="wp-block-button"><a class="wp-block-button__link" href="/one">One</a></div><!-- /wp:button -->';
+		$swap = str_replace( array( $one, $button ), array( 'ONE', 'TWO' ), $page );
+		$swap = str_replace( array( 'ONE', 'TWO' ), array( $button, $one ), $swap );
+		$this->assertTrue( Lock::refuses( $page, $swap ) );
+	}
+
+	public function test_buttons_and_cards_cannot_be_added_moved_or_removed_on_a_spectra_page(): void {
+		$page   = self::SPECTRA;
+		$button = '<!-- wp:spectra/button {"url":"/b","label":"B"} /-->';
+		$card   = '<!-- wp:spectra/container {"spectraId":"card2"} --><div><!-- wp:spectra/text {"content":"Card 2"} --><p>Card 2</p><!-- /wp:spectra/text --></div><!-- /wp:spectra/container -->';
+		$this->assertTrue( Lock::refuses( $page, str_replace( $button, $button . $button, $page ) ) );
+		$this->assertTrue( Lock::refuses( $page, str_replace( $card, $card . $card, $page ) ) );
+		$this->assertTrue( Lock::refuses( $page, str_replace( $button, '', $page ) ) );
+		$this->assertTrue( Lock::refuses( $page, str_replace( $card, '', $page ) ) );
+		// A card moved up above its sibling.
+		$one  = '<!-- wp:spectra/container {"spectraId":"card1"} --><div><!-- wp:spectra/text {"content":"Card 1"} --><p>Card 1</p><!-- /wp:spectra/text --></div><!-- /wp:spectra/container -->';
+		$swap = str_replace( $one . $card, $card . $one, $page );
+		$this->assertNotSame( $page, $swap );
+		$this->assertTrue( Lock::refuses( $page, $swap ) );
+	}
+
+	// List items.
+
+	public function test_list_items_can_be_added_removed_and_reordered_on_a_standard_page(): void {
+		$page = self::STANDARD;
+		$item = '<!-- wp:list-item --><li>Second</li><!-- /wp:list-item -->';
+		$this->assertFalse( Lock::refuses( $page, str_replace( $item, $item . '<!-- wp:list-item --><li>Third</li><!-- /wp:list-item -->', $page ) ) );
+		$this->assertFalse( Lock::refuses( $page, str_replace( $item, '', $page ) ) );
+		$first = '<!-- wp:list-item --><li>First</li><!-- /wp:list-item -->';
+		$this->assertFalse( Lock::refuses( $page, str_replace( $first . $item, $item . $first, $page ) ) );
+		// Nested items stay inside the list too.
+		$nested = '<!-- wp:list-item --><li>Second<!-- wp:list --><ul class="wp-block-list"><!-- wp:list-item --><li>Sub</li><!-- /wp:list-item --></ul><!-- /wp:list --></li><!-- /wp:list-item -->';
+		$this->assertFalse( Lock::refuses( $page, str_replace( $item, $nested, $page ) ) );
+	}
+
+	public function test_list_items_can_be_added_and_removed_on_a_spectra_page(): void {
+		$page = self::SPECTRA;
+		$item = '<!-- wp:spectra/list-item {"text":"Two"} /-->';
+		$this->assertFalse( Lock::refuses( $page, str_replace( $item, $item . '<!-- wp:spectra/list-item {"text":"Three"} /-->', $page ) ) );
+		$this->assertFalse( Lock::refuses( $page, str_replace( $item, '', $page ) ) );
+	}
+
+	public function test_a_list_itself_cannot_be_added_moved_or_removed(): void {
+		$page = self::STANDARD;
+		$list = substr( $page, strpos( $page, '<!-- wp:list -->' ), strpos( $page, '<!-- /wp:list -->' ) + strlen( '<!-- /wp:list -->' ) - strpos( $page, '<!-- wp:list -->' ) );
+		$this->assertTrue( Lock::refuses( $page, str_replace( $list, '', $page ) ) );
+		$this->assertTrue( Lock::refuses( $page, str_replace( $list, $list . $list, $page ) ) );
+	}
+
+	public function test_a_site_can_name_its_own_list_blocks(): void {
+		$page = '<!-- wp:bwx/faq --><div><!-- wp:bwx/faq-item /--></div><!-- /wp:bwx/faq -->';
+		$more = '<!-- wp:bwx/faq --><div><!-- wp:bwx/faq-item /--><!-- wp:bwx/faq-item /--></div><!-- /wp:bwx/faq -->';
+		$this->assertTrue( Lock::refuses( $page, $more ) );
+		$GLOBALS['bwpe_stub']['filters']['blueworx_page_lock_list_blocks'] = [ 'bwx/faq' ];
+		$this->assertFalse( Lock::refuses( $page, $more ) );
+	}
+
+	public function test_list_items_get_no_ids_and_saving_takes_the_ids_off_again(): void {
+		$read = Lock::with_ids( self::STANDARD );
+		$this->assertStringNotContainsString( 'blueworxSection":"0.4.0', $read );
+		$this->assertStringContainsString( 'blueworxSection":"0.4', $read );
+		$this->assertSame( self::STANDARD, Lock::without_ids( $read ) );
+	}
+
+	public function test_a_client_who_read_the_ids_can_still_change_list_items(): void {
+		$read = Lock::with_ids( self::STANDARD );
+		$item = '<!-- wp:list-item --><li>Second</li><!-- /wp:list-item -->';
+		$this->assertFalse( Lock::refuses( $read, str_replace( $item, $item . $item, $read ) ) );
+		$this->assertTrue( Lock::refuses( $read, str_replace( '<!-- wp:heading', '<!-- wp:heading --><h2>Extra</h2><!-- /wp:heading --><!-- wp:heading', $read ) ) );
+	}
+}

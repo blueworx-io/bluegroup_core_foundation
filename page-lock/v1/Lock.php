@@ -5,7 +5,7 @@
  * Every page is locked from the moment it is created. On a locked page anyone
  * who is not an administrator — a client, or a connected tool such as Claude —
  * can change words, images, links and list items, but cannot add, move or
- * remove a section. Only an administrator can lock or unlock a page.
+ * remove a section, button, card or column. Only an administrator can lock or unlock a page.
  *
  * The lock is one post meta flag that only administrators may write. The
  * server checks every save, wherever it came from: the shape of the page
@@ -18,7 +18,8 @@
  * saved once. After that the shape is fixed.
  *
  * In the block editor, someone who may not change a locked page also gets:
- * only the site's own section blocks, no code editor, no add-block button
+ * only the approved blocks (standard WordPress blocks, Spectra, SureForms and
+ * the site's own), no code editor, no add-block button
  * once the page has a layout, and the page structure panel open. That is a
  * courtesy so they are not offered controls that would fail; the server check
  * is the guarantee.
@@ -108,6 +109,18 @@ final class Lock {
 	/** Hides the add-block button, which stays on screen, greyed out, when the editor is locked. */
 	const NO_ADD_BUTTON = '.editor-document-tools__inserter-toggle,.edit-post-header-toolbar__inserter-toggle{display:none!important}';
 
+	/** Block namespaces a client is offered on a locked page besides the site's own: standard WordPress blocks, Spectra and SureForms. */
+	const APPROVED_NAMESPACES = array( 'core', 'spectra', 'srfm' );
+
+	/** Standard WordPress blocks that run raw code, so a client is never offered them. */
+	const REFUSED_BLOCKS = array( 'core/html', 'core/shortcode', 'core/freeform', 'core/missing' );
+
+	/** The namespaces of the site's own blocks, unless the site names them. */
+	const OWN_NAMESPACES = array( 'bwx', 'blueworx' );
+
+	/** Blocks whose items a client may add, remove and reorder: the items are words, not layout. */
+	const LIST_BLOCKS = array( 'core/list', 'spectra/list', 'uagb/icon-list' );
+
 	/** A block's opening or closing comment, as WordPress's own parser reads it. */
 	const DELIMITER = '/<!--[ \t\f\r\n]+(?P<closer>\/)?wp:(?P<namespace>[a-z][a-z0-9_-]*\/)?(?P<name>[a-z][a-z0-9_-]*)[ \t\f\r\n]+(?P<attrs>{(?:(?:[^}]+|}+(?=})|(?!}[ \t\f\r\n]+\/?-->).)*+)?}[ \t\f\r\n]+)?(?P<void>\/)?-->/s';
 
@@ -123,7 +136,7 @@ final class Lock {
 	 *
 	 * @var string
 	 */
-	private static $version = '1.0.9';
+	private static $version = '1.1.0';
 
 	/**
 	 * True while the lock writes its own flag, so its own guard lets it through.
@@ -346,6 +359,17 @@ final class Lock {
 	}
 
 	/**
+	 * Whether a block is a list, whose items a client may add and remove.
+	 *
+	 * @param string $name Block name.
+	 * @return bool
+	 */
+	private static function is_list( $name ) {
+		$lists = apply_filters( 'blueworx_page_lock_list_blocks', self::LIST_BLOCKS );
+		return '' !== $name && in_array( $name, (array) $lists, true );
+	}
+
+	/**
 	 * The shape of one block's children.
 	 *
 	 * @param array $node Block from read().
@@ -353,6 +377,10 @@ final class Lock {
 	 */
 	private static function outline( $node ) {
 		$out = array();
+		// The items of a list are words, so a list keeps no shape of its own to compare.
+		if ( self::is_list( $node['name'] ) ) {
+			return $out;
+		}
 		foreach ( $node['children'] as $child ) {
 			$out[] = array( $child['name'], self::outline( $child ) );
 		}
@@ -1948,6 +1976,10 @@ final class Lock {
 	 * @return bool
 	 */
 	private static function moves( $was, $now, $page, $path ) {
+		// Items of a list may come and go, and have no place of their own.
+		if ( self::is_list( $now['name'] ) ) {
+			return false;
+		}
 		$unknown = array();
 		foreach ( $now['children'] as $i => $child ) {
 			$here = '' === $path ? (string) $i : $path . '.' . $i;
@@ -2126,6 +2158,9 @@ final class Lock {
 	 * @return void
 	 */
 	private static function list_ids( $node, $path, &$ids ) {
+		if ( self::is_list( $node['name'] ) ) {
+			return;
+		}
 		foreach ( $node['children'] as $i => $child ) {
 			$id         = '' === $path ? (string) $i : $path . '.' . $i;
 			$ids[ $id ] = $child;
@@ -2518,31 +2553,32 @@ final class Lock {
 	}
 
 	/**
-	 * The namespaces a site's own section blocks use.
+	 * The blocks a client is offered on a locked page: the approved list.
 	 *
-	 * Every namespace but WordPress's own, unless the site names its own.
+	 * Standard WordPress blocks (not the ones that run raw code), Spectra,
+	 * SureForms, and the site's own blocks. The site's own namespaces are
+	 * `bwx` and `blueworx` unless the site names them with the
+	 * `blueworx_page_lock_section_namespaces` filter.
 	 *
 	 * @param string[] $names Every registered block name.
 	 * @return string[]
 	 */
 	public static function section_blocks( $names ) {
-		$namespaces = apply_filters( 'blueworx_page_lock_section_namespaces', null );
+		$own        = apply_filters( 'blueworx_page_lock_section_namespaces', self::OWN_NAMESPACES );
+		$namespaces = array_merge( self::APPROVED_NAMESPACES, (array) $own );
 		$out        = array();
 		foreach ( (array) $names as $name ) {
-			$namespace = strstr( (string) $name, '/', true );
-			if ( false === $namespace ) {
-				continue;
-			}
-			$wanted = null === $namespaces ? 'core' !== $namespace : in_array( $namespace, (array) $namespaces, true );
-			if ( $wanted ) {
-				$out[] = (string) $name;
+			$name      = (string) $name;
+			$namespace = strstr( $name, '/', true );
+			if ( false !== $namespace && in_array( $namespace, $namespaces, true ) && ! in_array( $name, self::REFUSED_BLOCKS, true ) ) {
+				$out[] = $name;
 			}
 		}
 		return $out;
 	}
 
 	/**
-	 * Offers only the site's section blocks on a locked page.
+	 * Offers only the approved blocks on a locked page.
 	 *
 	 * @param bool|string[] $allowed Allowed block names, or true for all.
 	 * @param object        $context Editor context.
@@ -2553,11 +2589,11 @@ final class Lock {
 			return $allowed;
 		}
 		$names    = array_keys( \WP_Block_Type_Registry::get_instance()->get_all_registered() );
-		$sections = self::section_blocks( $names );
+		$approved = self::section_blocks( $names );
 		if ( is_array( $allowed ) ) {
-			$sections = array_values( array_intersect( $sections, $allowed ) );
+			$approved = array_values( array_intersect( $approved, $allowed ) );
 		}
-		return $sections;
+		return $approved;
 	}
 
 	/**
