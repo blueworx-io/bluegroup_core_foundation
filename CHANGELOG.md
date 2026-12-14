@@ -4,6 +4,7 @@
 
 - A locked page used to offer a client every block that isn't WordPress's own. It now offers an approved list: standard WordPress blocks (not raw HTML or shortcodes), Spectra, SureForms and the site's own blocks.
 - A client can change words, links, images, alt text and show/hide, and add or remove list items. Adding, moving or removing buttons, cards or columns is still refused, on standard and Spectra pages.
+- A list is only free to change while its items hold nothing but words. A list with a button or an extra container inside an item is fixed like the rest of the page.
 - Tests added for a standard sample page and a Spectra sample page, and a browser test for words, an image and a link. This is the Foundation copy only; the theme copy is a separate card.
 
 ## Design system: example settings screen no longer says keys are encrypted

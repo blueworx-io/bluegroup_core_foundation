@@ -118,15 +118,29 @@ final class Lock {
 	/** The namespaces of the site's own blocks, unless the site names them. */
 	const OWN_NAMESPACES = array( 'bwx', 'blueworx' );
 
-	/** Lists whose items a client may add, remove and reorder, and the blocks that are their items. Anything else inside a list is still layout. */
-	const LIST_BLOCKS = array(
+	/** Blocks that are lists: a client may add, remove and reorder their items. Sites add their own with the `blueworx_page_lock_list_blocks` filter (names), and name the items with `blueworx_page_lock_list_items`. */
+	const LIST_BLOCKS = array( 'core/list', 'spectra/list', 'uagb/icon-list' );
+
+	/** The blocks that are the items of each list. */
+	const LIST_ITEMS = array(
 		'core/list'      => array( 'core/list-item' ),
 		'spectra/list'   => array( 'spectra/list-child-item' ),
 		'uagb/icon-list' => array( 'uagb/icon-list-child' ),
 	);
 
-	/** What a new list item brings with it besides its words, so it is not counted as layout: Spectra's item icon, its container and its text. */
-	const ITEM_PARTS = array( 'spectra/list-child-icon', 'spectra/container', 'spectra/content' );
+	/**
+	 * What each part of a list item may hold, each block at most once: the item's own icon and container, the words,
+	 * and a list inside. Anything else in an item, or a second of any part, is layout, so the list is then fixed like the rest of the page.
+	 * The `blueworx_page_lock_list_item_parts` filter changes it.
+	 */
+	const ITEM_PARTS = array(
+		'core/list-item'          => array( 'core/list' ),
+		'spectra/list-child-item' => array( 'spectra/list-child-icon', 'spectra/container' ),
+		'spectra/list-child-icon' => array(),
+		'spectra/container'       => array( 'spectra/content', 'spectra/list' ),
+		'spectra/content'         => array(),
+		'uagb/icon-list-child'    => array(),
+	);
 
 	/** A block's opening or closing comment, as WordPress's own parser reads it. */
 	const DELIMITER = '/<!--[ \t\f\r\n]+(?P<closer>\/)?wp:(?P<namespace>[a-z][a-z0-9_-]*\/)?(?P<name>[a-z][a-z0-9_-]*)[ \t\f\r\n]+(?P<attrs>{(?:(?:[^}]+|}+(?=})|(?!}[ \t\f\r\n]+\/?-->).)*+)?}[ \t\f\r\n]+)?(?P<void>\/)?-->/s';
@@ -366,69 +380,61 @@ final class Lock {
 	}
 
 	/**
-	 * Whether a block is a list, whose items a client may add and remove.
+	 * Whether a block is a list whose items a client may add and remove.
 	 *
 	 * @param string $name Block name.
 	 * @return bool
 	 */
 	private static function is_list( $name ) {
-		return '' !== $name && array_key_exists( $name, self::lists() );
+		return '' !== $name && in_array( $name, (array) apply_filters( 'blueworx_page_lock_list_blocks', self::LIST_BLOCKS ), true );
 	}
 
 	/**
-	 * The lists, each with the blocks that are its items.
+	 * Whether a block is a list holding nothing but plain items.
 	 *
-	 * A site names its own with the `blueworx_page_lock_list_blocks` filter, as
-	 * list => items. A bare list name, as the filter first took, makes every
-	 * block directly inside it an item.
+	 * Such a list is only words: its items can come and go, and so it keeps no
+	 * shape to compare. A list with anything else in it, a button or a second
+	 * container in an item, is layout, and is fixed like any other block.
 	 *
-	 * @return array<string, string[]>
-	 */
-	private static function lists() {
-		$out = array();
-		foreach ( (array) apply_filters( 'blueworx_page_lock_list_blocks', self::LIST_BLOCKS ) as $key => $value ) {
-			if ( is_int( $key ) ) {
-				$out[ (string) $value ] = array( '*' );
-			} else {
-				$out[ (string) $key ] = (array) $value;
-			}
-		}
-		return $out;
-	}
-
-	/**
-	 * Whether a block is an item of the list it sits in.
-	 *
-	 * @param string $list Name of the list block.
-	 * @param string $name Name of the block inside it.
+	 * @param array $node Block from read().
 	 * @return bool
 	 */
-	private static function is_item( $list, $name ) {
-		$lists = self::lists();
-		return isset( $lists[ $list ] ) && ( in_array( '*', $lists[ $list ], true ) || in_array( $name, $lists[ $list ], true ) );
+	private static function plain( $node ) {
+		if ( ! self::is_list( $node['name'] ) ) {
+			return false;
+		}
+		$items = (array) apply_filters( 'blueworx_page_lock_list_items', self::LIST_ITEMS );
+		$mine  = isset( $items[ $node['name'] ] ) ? (array) $items[ $node['name'] ] : array();
+		foreach ( $node['children'] as $item ) {
+			if ( ! in_array( $item['name'], $mine, true ) || ! self::plain_part( $item ) ) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**
-	 * The blocks inside a block that count for its shape: those inside a list's
-	 * items stay, and the items themselves, lists inside them and the parts a new
-	 * item brings with it do not.
+	 * Whether an item of a list, or something inside one, holds only what an item may.
 	 *
-	 * @param array $node    Block from read().
-	 * @param bool  $in_item Whether the block is a list, or an item of one.
-	 * @return array[] Blocks from read().
+	 * @param array $node Block from read().
+	 * @return bool
 	 */
-	private static function kept( $node, $in_item = false ) {
-		$out = array();
+	private static function plain_part( $node ) {
+		$parts = (array) apply_filters( 'blueworx_page_lock_list_item_parts', self::ITEM_PARTS );
+		if ( ! isset( $parts[ $node['name'] ] ) ) {
+			return false;
+		}
+		$seen = array();
 		foreach ( $node['children'] as $child ) {
-			if ( self::is_item( $node['name'], $child['name'] ) ) {
-				$out = array_merge( $out, self::kept( $child, true ) );
-			} elseif ( $in_item && ( self::is_list( $child['name'] ) || in_array( $child['name'], (array) apply_filters( 'blueworx_page_lock_list_item_parts', self::ITEM_PARTS ), true ) ) ) {
-				$out = array_merge( $out, self::kept( $child, true ) );
-			} else {
-				$out[] = $child;
+			if ( ! in_array( $child['name'], (array) $parts[ $node['name'] ], true ) || isset( $seen[ $child['name'] ] ) ) {
+				return false;
+			}
+			$seen[ $child['name'] ] = true;
+			if ( self::is_list( $child['name'] ) ? ! self::plain( $child ) : ! self::plain_part( $child ) ) {
+				return false;
 			}
 		}
-		return $out;
+		return true;
 	}
 
 	/**
@@ -439,8 +445,11 @@ final class Lock {
 	 */
 	private static function outline( $node ) {
 		$out = array();
-		// The items of a list are words, so they are not part of the shape; whatever else is inside a list is.
-		foreach ( self::kept( $node ) as $child ) {
+		// A list of plain items is words, so it keeps no shape of its own.
+		if ( self::plain( $node ) ) {
+			return $out;
+		}
+		foreach ( $node['children'] as $child ) {
 			$out[] = array( $child['name'], self::outline( $child ) );
 		}
 		return $out;
@@ -2035,9 +2044,9 @@ final class Lock {
 	 * @return bool
 	 */
 	private static function moves( $was, $now, $page, $path ) {
-		// Items of a list may come and go and have no place of their own, but nothing else inside a list may trade places.
-		if ( self::is_list( $now['name'] ) ) {
-			return self::shuffles( self::kept( $was ), self::kept( $now ) );
+		// A list of plain items is words: items come and go and have no place of their own.
+		if ( self::plain( $now ) ) {
+			return false;
 		}
 		$unknown = array();
 		foreach ( $now['children'] as $i => $child ) {
@@ -2054,32 +2063,6 @@ final class Lock {
 		}
 		foreach ( $unknown as $slots ) {
 			if ( self::trades_places( $was, $now, $slots ) ) {
-				return true;
-			}
-		}
-		return false;
-	}
-
-	/**
-	 * Whether blocks inside a list, at any depth, have traded places.
-	 *
-	 * Nothing inside a list has an id, so each level is read by its words, the
-	 * way sections with no id are.
-	 *
-	 * @param array[] $old Blocks as saved.
-	 * @param array[] $new Blocks being saved, as many as before.
-	 * @return bool
-	 */
-	private static function shuffles( $old, $new ) {
-		if ( count( $old ) !== count( $new ) ) {
-			return false;
-		}
-		if ( self::trades_places( array( 'children' => $old ), array( 'children' => $new ), array_keys( $new ) ) ) {
-			return true;
-		}
-		foreach ( $new as $i => $node ) {
-			$inside = self::is_list( $node['name'] );
-			if ( self::shuffles( $inside ? self::kept( $old[ $i ] ) : $old[ $i ]['children'], $inside ? self::kept( $node ) : $node['children'] ) ) {
 				return true;
 			}
 		}
@@ -2192,7 +2175,7 @@ final class Lock {
 	 * @return string
 	 */
 	public static function with_ids( $content ) {
-		// The blocks inside a list come and go, so they are given no id; any an older copy gave are still taken off.
+		// The items of a plain list come and go, so they are given no id; any an older copy gave are still taken off.
 		return self::each_block( $content, array( self::class, 'mark' ), false );
 	}
 
@@ -2246,7 +2229,7 @@ final class Lock {
 	 * @return void
 	 */
 	private static function list_ids( $node, $path, &$ids, $inside_lists = true ) {
-		if ( ! $inside_lists && self::is_list( $node['name'] ) ) {
+		if ( ! $inside_lists && self::plain( $node ) ) {
 			return;
 		}
 		foreach ( $node['children'] as $i => $child ) {
