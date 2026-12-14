@@ -1,6 +1,6 @@
 # Changelog
 
-## Page lock 1.1.0: offers standard, Spectra, SureForms and the site's own blocks
+## Page lock 1.1.1: offers standard, Spectra, SureForms and the site's own blocks
 
 - A locked page used to offer a client every block that isn't WordPress's own. It now offers an approved list: standard WordPress blocks (not raw HTML or shortcodes), Spectra, SureForms and the site's own blocks.
 - A client can change words, links, images, alt text and show/hide, and add or remove list items. Adding, moving or removing buttons, cards or columns is still refused, on standard and Spectra pages.

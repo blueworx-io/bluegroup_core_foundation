@@ -40,10 +40,14 @@ final class PageLockApprovedBlocksTest extends TestCase {
 		. '<!-- wp:spectra/container {"spectraId":"card1"} --><div><!-- wp:spectra/text {"content":"Card 1"} --><p>Card 1</p><!-- /wp:spectra/text --></div><!-- /wp:spectra/container -->'
 		. '<!-- wp:spectra/container {"spectraId":"card2"} --><div><!-- wp:spectra/text {"content":"Card 2"} --><p>Card 2</p><!-- /wp:spectra/text --></div><!-- /wp:spectra/container -->'
 		. '<!-- wp:spectra/list --><ul>'
-		. '<!-- wp:spectra/list-item {"text":"One"} /-->'
-		. '<!-- wp:spectra/list-item {"text":"Two"} /-->'
+		. self::SPECTRA_ITEM_ONE
+		. self::SPECTRA_ITEM_TWO
 		. '</ul><!-- /wp:spectra/list -->'
 		. '</div><!-- /wp:spectra/container -->';
+
+	/** A real Spectra list item: an icon, and a container holding the words. */
+	const SPECTRA_ITEM_ONE = '<!-- wp:spectra/list-child-item --><li><!-- wp:spectra/list-child-icon /--><!-- wp:spectra/container --><div><!-- wp:spectra/content {"text":"One"} --><span>One</span><!-- /wp:spectra/content --></div><!-- /wp:spectra/container --></li><!-- /wp:spectra/list-child-item -->';
+	const SPECTRA_ITEM_TWO = '<!-- wp:spectra/list-child-item --><li><!-- wp:spectra/list-child-icon /--><!-- wp:spectra/container --><div><!-- wp:spectra/content {"text":"Two"} --><span>Two</span><!-- /wp:spectra/content --></div><!-- /wp:spectra/container --></li><!-- /wp:spectra/list-child-item -->';
 
 	const HERO_PAGE = '<!-- wp:group --><div class="wp-block-group"><!-- wp:paragraph --><p>Hi</p><!-- /wp:paragraph --></div><!-- /wp:group -->';
 
@@ -168,8 +172,8 @@ final class PageLockApprovedBlocksTest extends TestCase {
 
 	public function test_list_items_can_be_added_and_removed_on_a_spectra_page(): void {
 		$page = self::SPECTRA;
-		$item = '<!-- wp:spectra/list-item {"text":"Two"} /-->';
-		$this->assertFalse( Lock::refuses( $page, str_replace( $item, $item . '<!-- wp:spectra/list-item {"text":"Three"} /-->', $page ) ) );
+		$item = self::SPECTRA_ITEM_TWO;
+		$this->assertFalse( Lock::refuses( $page, str_replace( $item, $item . str_replace( 'Two', 'Three', $item ), $page ) ) );
 		$this->assertFalse( Lock::refuses( $page, str_replace( $item, '', $page ) ) );
 	}
 
@@ -191,10 +195,10 @@ final class PageLockApprovedBlocksTest extends TestCase {
 	/** A Spectra list holding a button as well as its items: the button is layout, not a list item. */
 	const SPECTRA_LIST = '<!-- wp:spectra/container --><div>'
 		. '<!-- wp:spectra/list --><ul>'
-		. '<!-- wp:spectra/list-item {"text":"One"} /-->'
+		. self::SPECTRA_ITEM_ONE
 		. '<!-- wp:spectra/button {"label":"A"} /-->'
 		. '<!-- wp:spectra/button {"label":"B"} /-->'
-		. '<!-- wp:spectra/list-item {"text":"Two"} /-->'
+		. self::SPECTRA_ITEM_TWO
 		. '</ul><!-- /wp:spectra/list --></div><!-- /wp:spectra/container -->';
 
 	public function test_a_button_or_layout_block_inside_a_list_cannot_be_added_moved_or_removed(): void {
@@ -206,8 +210,8 @@ final class PageLockApprovedBlocksTest extends TestCase {
 		$this->assertTrue( Lock::refuses( $page, str_replace( $a . $b, $b . $a, $page ) ) );
 		$this->assertTrue( Lock::refuses( $page, str_replace( $a, $a . '<!-- wp:spectra/container /-->', $page ) ) );
 		// Its words can change, and so can the items round it.
-		$this->assertFalse( Lock::refuses( $page, str_replace( array( '"label":"A"', '"text":"One"' ), array( '"label":"New"', '"text":"1"' ), $page ) ) );
-		$this->assertFalse( Lock::refuses( $page, str_replace( '<!-- wp:spectra/list-item {"text":"Two"} /-->', '', $page ) ) );
+		$this->assertFalse( Lock::refuses( $page, str_replace( array( '"label":"A"', '"text":"One"', '<span>One</span>' ), array( '"label":"New"', '"text":"1"', '<span>1</span>' ), $page ) ) );
+		$this->assertFalse( Lock::refuses( $page, str_replace( self::SPECTRA_ITEM_TWO, '', $page ) ) );
 	}
 
 	public function test_a_block_hidden_inside_a_new_list_item_is_still_refused(): void {
@@ -246,5 +250,45 @@ final class PageLockApprovedBlocksTest extends TestCase {
 		$clean = Lock::without_ids( $old );
 		$this->assertStringNotContainsString( 'blueworxSection', $clean );
 		$this->assertSame( self::STANDARD, $clean );
+	}
+
+	/** Buttons inside a Spectra list item's container: they are layout, at any depth. */
+	const SPECTRA_BUTTONS_IN_ITEM = '<!-- wp:spectra/list --><ul><!-- wp:spectra/list-child-item --><li><!-- wp:spectra/list-child-icon /--><!-- wp:spectra/container --><div>'
+		. '<!-- wp:spectra/button {"label":"A"} /--><!-- wp:spectra/button {"label":"B"} /-->'
+		. '</div><!-- /wp:spectra/container --></li><!-- /wp:spectra/list-child-item --></ul><!-- /wp:spectra/list -->';
+
+	public function test_buttons_swapped_inside_a_spectra_list_item_are_refused(): void {
+		$page = self::SPECTRA_BUTTONS_IN_ITEM;
+		$a    = '<!-- wp:spectra/button {"label":"A"} /-->';
+		$b    = '<!-- wp:spectra/button {"label":"B"} /-->';
+		$this->assertTrue( Lock::refuses( $page, str_replace( $a . $b, $b . $a, $page ) ) );
+		$this->assertTrue( Lock::refuses( $page, str_replace( $b, $b . $b, $page ) ) );
+		$this->assertTrue( Lock::refuses( $page, str_replace( $b, '', $page ) ) );
+		$this->assertFalse( Lock::refuses( $page, str_replace( '"label":"A"', '"label":"Changed"', $page ) ) );
+	}
+
+	public function test_a_layout_block_swapped_at_a_deeper_level_inside_a_list_is_refused(): void {
+		$wrap = function ( $inner ) {
+			return '<!-- wp:list --><ul><!-- wp:list-item --><li><!-- wp:group --><div>' . $inner . '</div><!-- /wp:group --></li><!-- /wp:list-item --></ul><!-- /wp:list -->';
+		};
+		$a = '<!-- wp:button {"url":"/a"} --><div><a href="/a">A</a></div><!-- /wp:button -->';
+		$b = '<!-- wp:button {"url":"/b"} --><div><a href="/b">B</a></div><!-- /wp:button -->';
+		$this->assertTrue( Lock::refuses( $wrap( $a . $b ), $wrap( $b . $a ) ) );
+		$this->assertFalse( Lock::refuses( $wrap( $a . $b ), $wrap( str_replace( 'A</a>', 'New</a>', $a ) . $b ) ) );
+	}
+
+	public function test_a_new_spectra_item_brings_its_icon_and_container_and_nothing_else(): void {
+		$page = self::SPECTRA_LIST;
+		$more = str_replace( self::SPECTRA_ITEM_TWO, self::SPECTRA_ITEM_TWO . self::SPECTRA_ITEM_ONE, $page );
+		$this->assertFalse( Lock::refuses( $page, $more ) );
+		$smuggled = str_replace( '</div><!-- /wp:spectra/container --></li>', '<!-- wp:spectra/button /--></div><!-- /wp:spectra/container --></li>', self::SPECTRA_ITEM_ONE );
+		$this->assertTrue( Lock::refuses( $page, str_replace( self::SPECTRA_ITEM_TWO, self::SPECTRA_ITEM_TWO . $smuggled, $page ) ) );
+	}
+
+	public function test_a_site_that_gave_a_bare_list_name_keeps_its_list(): void {
+		$GLOBALS['bwpe_stub']['filters']['blueworx_page_lock_list_blocks'] = [ 'bwx/faq' ];
+		$page = '<!-- wp:bwx/faq --><div><!-- wp:bwx/faq-item /--></div><!-- /wp:bwx/faq -->';
+		$more = '<!-- wp:bwx/faq --><div><!-- wp:bwx/faq-item /--><!-- wp:bwx/faq-item /--></div><!-- /wp:bwx/faq -->';
+		$this->assertFalse( Lock::refuses( $page, $more ) );
 	}
 }
