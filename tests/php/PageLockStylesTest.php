@@ -192,6 +192,20 @@ final class PageLockStylesTest extends TestCase {
 		$this->assertStringContainsString( 'blueworx_page_locked=1', Lock::redirect_post_location( 'https://site.test/post.php?message=1', 2 ) );
 	}
 
+	public function test_text_inside_one_attribute_is_not_read_as_another(): void {
+		$was = '<!-- wp:uagb/image --><figure><img alt="x style=color:red" style="color:blue"/></figure><!-- /wp:uagb/image -->';
+		$this->assertTrue( Lock::refuses( $was, str_replace( 'color:blue', 'color:green', $was ) ), 'real style changed' );
+		$this->assertFalse( Lock::refuses( $was, str_replace( 'alt="x style=color:red"', 'alt="New alt text class=big"', $was ) ), 'alt text changed' );
+	}
+
+	public function test_a_style_moved_between_elements_of_the_same_tag_is_refused(): void {
+		$was = '<!-- wp:uagb/info-box --><div class="a"><div>Hi</div></div><!-- /wp:uagb/info-box -->';
+		$this->assertTrue( Lock::refuses( $was, '<!-- wp:uagb/info-box --><div><div class="a">Hi</div></div><!-- /wp:uagb/info-box -->' ), 'wrapper to child' );
+		$was = '<!-- wp:uagb/info-box --><div><div class="a">One</div><div>Two</div></div><!-- /wp:uagb/info-box -->';
+		$this->assertTrue( Lock::refuses( $was, '<!-- wp:uagb/info-box --><div><div>One</div><div class="a">Two</div></div><!-- /wp:uagb/info-box -->' ), 'sibling to sibling' );
+		$this->assertFalse( Lock::refuses( $was, '<!-- wp:uagb/info-box --><div><div class="a">One <strong>bold</strong> <a href="/x">link</a></div><div>Two</div></div><!-- /wp:uagb/info-box -->' ), 'words, bold and a link' );
+	}
+
 	public function test_the_order_of_settings_does_not_matter(): void {
 		$was = self::section( [ 'backgroundColor' => 'primary', 'layout' => [ 'type' => 'flex', 'gap' => '1' ] ] );
 		$now = self::section( [ 'layout' => [ 'gap' => '1', 'type' => 'flex' ], 'backgroundColor' => 'primary' ] );

@@ -579,50 +579,77 @@ final class Lock {
 	/**
 	 * The classes and inline style of each element written in a block's own markup, in the order they come.
 	 *
-	 * An element is listed with its tag, so a style moved to another element is a
-	 * change. Elements with neither are left out, so words, links and images can
-	 * change freely. Quoted and unquoted attributes are read, and only formatting
-	 * that cannot change the result is ignored: the order of classes, spaces
-	 * around the colons and semicolons of a style, and the class WordPress and
-	 * Spectra give an image for the file it shows.
+	 * An element is listed with the tags it sits inside and its place among the
+	 * elements of the same tag beside it, so a style moved to another element, even
+	 * of the same tag, is a change. Elements with neither class nor style are left
+	 * out, so words, links and images can change freely. Attributes are read one
+	 * after another, so text inside one attribute's value is never taken for
+	 * another, and a browser's rule that the first of an attribute written twice
+	 * counts is kept. Only formatting that cannot change the result is ignored: the
+	 * order of classes, spaces around the colons and semicolons of a style, and the
+	 * class WordPress and Spectra give an image for the file it shows.
 	 *
 	 * @param string[] $pieces Pieces of markup from read(), the block's own, around its children.
 	 * @return string[]
 	 */
 	private static function looks_of( $pieces ) {
-		$out = array();
-		foreach ( $pieces as $piece ) {
-			preg_match_all( '/<([a-z][^\s\/>]*)((?:[^<>"\']|"[^"]*"|\'[^\']*\')*)>/i', $piece, $tags, PREG_SET_ORDER );
-			foreach ( $tags as $tag ) {
-				$class = '';
-				$style = '';
-				$seen  = array();
-				preg_match_all( '/(?:^|[\s"\'\/])(class|style)\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'>]+))/i', $tag[2], $attrs, PREG_SET_ORDER );
-				foreach ( $attrs as $attr ) {
-					$name = strtolower( $attr[1] );
-					// A browser reads the first of an attribute written twice.
-					if ( isset( $seen[ $name ] ) ) {
-						continue;
-					}
-					$seen[ $name ] = true;
-					$value         = ( isset( $attr[4] ) ? $attr[4] : '' ) . ( isset( $attr[3] ) ? $attr[3] : '' ) . $attr[2];
-					if ( 'class' === $name ) {
-						$classes = preg_split( '/\s+/', trim( $value ), -1, PREG_SPLIT_NO_EMPTY );
-						$classes = array_filter(
-							$classes,
-							function ( $name ) {
-								return ! preg_match( '/^(?:wp-image|uag-image)-\d+$/', $name );
-							}
-						);
-						sort( $classes );
-						$class = implode( ' ', $classes );
-					} else {
-						$style = rtrim( trim( preg_replace( '/\s*([:;])\s*/', '$1', preg_replace( '/\s+/', ' ', $value ) ) ), ';' );
+		$out   = array();
+		$void  = explode( '|', self::VOID_ALL );
+		$stack = array( array( 'tag' => '', 'seen' => array() ) );
+
+		preg_match_all( '/<(\/?)([a-z][^\s\/>]*)((?:[^<>"\']|"[^"]*"|\'[^\']*\')*)>/i', implode( '', $pieces ), $tags, PREG_SET_ORDER );
+		foreach ( $tags as $tag ) {
+			$name = strtolower( $tag[2] );
+
+			if ( '' !== $tag[1] ) {
+				// An end tag closes the nearest open element of its name, and what was left open inside it.
+				for ( $i = count( $stack ) - 1; $i > 0; $i-- ) {
+					if ( $stack[ $i ]['tag'] === $name ) {
+						array_splice( $stack, $i );
+						break;
 					}
 				}
-				if ( '' !== $class || '' !== $style ) {
-					$out[] = strtolower( $tag[1] ) . '|' . $class . '|' . $style;
+				continue;
+			}
+
+			$parent = count( $stack ) - 1;
+			$place  = isset( $stack[ $parent ]['seen'][ $name ] ) ? $stack[ $parent ]['seen'][ $name ] : 0;
+
+			$stack[ $parent ]['seen'][ $name ] = $place + 1;
+
+			$class = '';
+			$style = '';
+			$read  = array();
+			preg_match_all( '/([^\s"\'<>\/=]+)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'>]+)))?/', $tag[3], $attrs, PREG_SET_ORDER );
+			foreach ( $attrs as $attr ) {
+				$attr_name = strtolower( $attr[1] );
+				if ( ( 'class' !== $attr_name && 'style' !== $attr_name ) || isset( $read[ $attr_name ] ) ) {
+					continue;
 				}
+				$read[ $attr_name ] = true;
+				$value              = ( isset( $attr[4] ) ? $attr[4] : '' ) . ( isset( $attr[3] ) ? $attr[3] : '' ) . ( isset( $attr[2] ) ? $attr[2] : '' );
+				if ( 'class' === $attr_name ) {
+					$classes = preg_split( '/\s+/', trim( $value ), -1, PREG_SPLIT_NO_EMPTY );
+					$classes = array_filter(
+						$classes,
+						function ( $one ) {
+							return ! preg_match( '/^(?:wp-image|uag-image)-\d+$/', $one );
+						}
+					);
+					sort( $classes );
+					$class = implode( ' ', $classes );
+				} else {
+					$style = rtrim( trim( preg_replace( '/\s*([:;])\s*/', '$1', preg_replace( '/\s+/', ' ', $value ) ) ), ';' );
+				}
+			}
+
+			if ( '' !== $class || '' !== $style ) {
+				$path  = implode( '>', array_slice( array_column( $stack, 'tag' ), 1 ) );
+				$out[] = $path . '>' . $name . '#' . $place . '|' . $class . '|' . $style;
+			}
+
+			if ( ! in_array( $name, $void, true ) && '/' !== substr( rtrim( $tag[3] ), -1 ) ) {
+				$stack[] = array( 'tag' => $name, 'seen' => array() );
 			}
 		}
 		return $out;
