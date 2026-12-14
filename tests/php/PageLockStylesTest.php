@@ -206,6 +206,50 @@ final class PageLockStylesTest extends TestCase {
 		$this->assertFalse( Lock::refuses( $was, '<!-- wp:uagb/info-box --><div><div class="a">One <strong>bold</strong> <a href="/x">link</a></div><div>Two</div></div><!-- /wp:uagb/info-box -->' ), 'words, bold and a link' );
 	}
 
+	private static function box( string $inner ): string {
+		return '<!-- wp:uagb/info-box -->' . $inner . '<!-- /wp:uagb/info-box -->';
+	}
+
+	public function test_formatting_round_a_styled_word_is_not_a_style_change(): void {
+		$was = self::box( '<p class="x">Hello <mark style="color:red" class="has-inline-color">red</mark></p>' );
+		$this->assertFalse( Lock::refuses( $was, self::box( '<p class="x">Hello <strong><mark style="color:red" class="has-inline-color">red</mark></strong></p>' ) ), 'bold' );
+		$this->assertFalse( Lock::refuses( $was, self::box( '<p class="x">Hello <a href="/x"><mark style="color:red" class="has-inline-color">red</mark></a></p>' ) ), 'link' );
+		$this->assertTrue( Lock::refuses( $was, self::box( '<p class="x">Hello <mark style="color:blue" class="has-inline-color">red</mark></p>' ) ), 'colour' );
+		$this->assertTrue( Lock::refuses( $was, self::box( '<p class="x">Hello red</p>' ) ), 'colour removed' );
+		$this->assertTrue( Lock::refuses( self::box( '<p class="x">Hello</p>' ), self::box( '<p class="x">Hello <mark style="color:red">red</mark></p>' ) ), 'colour added' );
+	}
+
+	public function test_a_plain_link_added_before_a_styled_one_is_not_a_style_change(): void {
+		$was = self::box( '<p>See <a class="btn" href="/a">A</a></p>' );
+		$this->assertFalse( Lock::refuses( $was, self::box( '<p>See <a href="/b">B</a> <a class="btn" href="/a">A</a></p>' ) ) );
+		$this->assertTrue( Lock::refuses( $was, self::box( '<p>See <a href="/a">A</a></p>' ) ), 'class taken off' );
+	}
+
+	public function test_a_comment_cannot_hide_a_class_taken_off(): void {
+		$was = self::box( '<div class="a"><div>Hi</div></div>' );
+		$this->assertTrue( Lock::refuses( $was, self::box( '<!--<div class="a">--><div><div>Hi</div></div>' ) ) );
+		$this->assertTrue( Lock::refuses( $was, self::box( '<!----><div><div>Hi</div></div>' ) ) );
+		$this->assertTrue( Lock::refuses( $was, self::box( '<!--><div class="b"><div>Hi</div></div>' ) ), 'abrupt comment' );
+	}
+
+	public function test_a_slash_on_an_element_that_is_not_void_is_a_change(): void {
+		$was = self::box( '<div class="a"></div><div>Hi</div>' );
+		$this->assertTrue( Lock::refuses( $was, self::box( '<div class="a"/><div>Hi</div>' ) ) );
+		$this->assertFalse( Lock::refuses( self::box( '<img class="a" src="/x"/>' ), self::box( '<img class="a" src="/y">' ) ), 'void element' );
+	}
+
+	public function test_text_in_a_script_or_textarea_is_not_markup(): void {
+		$was = self::box( '<div class="a"><textarea>Hi</textarea></div>' );
+		$this->assertTrue( Lock::refuses( $was, self::box( '<div><textarea><div class="a"></textarea></div>' ) ) );
+		$this->assertFalse( Lock::refuses( $was, self::box( '<div class="a"><textarea><div class="b"></textarea></div>' ) ) );
+	}
+
+	public function test_a_quote_inside_a_value_does_not_end_it_early(): void {
+		$was = self::box( '<div title=\'say "hi" class="x"\' class="a">Hi</div>' );
+		$this->assertTrue( Lock::refuses( $was, self::box( '<div title=\'say "hi" class="x"\' class="b">Hi</div>' ) ) );
+		$this->assertFalse( Lock::refuses( $was, self::box( '<div title=\'say "bye"\' class="a">New words</div>' ) ) );
+	}
+
 	public function test_the_order_of_settings_does_not_matter(): void {
 		$was = self::section( [ 'backgroundColor' => 'primary', 'layout' => [ 'type' => 'flex', 'gap' => '1' ] ] );
 		$now = self::section( [ 'layout' => [ 'gap' => '1', 'type' => 'flex' ], 'backgroundColor' => 'primary' ] );

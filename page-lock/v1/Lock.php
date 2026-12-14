@@ -577,31 +577,166 @@ final class Lock {
 	}
 
 	/**
+	 * The tags in some markup, read the way a browser reads them.
+	 *
+	 * Comments, and the text of elements that hold only text (a script, a style, a
+	 * textarea), are not markup and are passed over. An attribute's value ends where
+	 * its quote ends, so text inside one value is never another attribute, and the
+	 * first of an attribute written twice is the one that counts. A slash before the
+	 * closing bracket is noted, but changes nothing for a browser, which ignores it
+	 * on any element that is not void.
+	 *
+	 * @param string $html Markup.
+	 * @return array<int, array{end: bool, name: string, attrs: array<string,string>, slash: bool}>
+	 */
+	private static function html_tokens( $html ) {
+		$out   = array();
+		$at    = 0;
+		$len   = strlen( $html );
+		$space = "[ \t\n\f\r]";
+		$raw   = array( 'script', 'style', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript', 'plaintext' );
+
+		while ( $at < $len ) {
+			$lt = strpos( $html, '<', $at );
+			if ( false === $lt ) {
+				break;
+			}
+			$next = isset( $html[ $lt + 1 ] ) ? $html[ $lt + 1 ] : '';
+
+			if ( '!' === $next && '--' === substr( $html, $lt + 2, 2 ) ) {
+				if ( '>' === substr( $html, $lt + 4, 1 ) ) {
+					$at = $lt + 5;
+				} elseif ( '->' === substr( $html, $lt + 4, 2 ) ) {
+					$at = $lt + 6;
+				} else {
+					preg_match( '/--!?>/', $html, $end, PREG_OFFSET_CAPTURE, $lt + 4 );
+					$at = $end ? $end[0][1] + strlen( $end[0][0] ) : $len;
+				}
+				continue;
+			}
+			if ( '!' === $next || '?' === $next || ( '/' === $next && ! preg_match( '/\G<\/[a-zA-Z]/', $html, $none, 0, $lt ) ) ) {
+				// Not a tag: a browser reads these as a comment up to the next bracket, or nothing at all for "</>".
+				$close = strpos( $html, '>', $lt + 2 );
+				$at    = false === $close ? $len : $close + 1;
+				continue;
+			}
+			if ( ! preg_match( '/\G<(\/?)([a-zA-Z][^ \t\n\f\r\/>]*)/', $html, $m, 0, $lt ) ) {
+				$at = $lt + 1;
+				continue;
+			}
+
+			$pos   = $lt + strlen( $m[0] );
+			$attrs = array();
+			$slash = false;
+			$done  = false;
+			while ( $pos < $len ) {
+				preg_match( '/\G(?:' . $space . '|\/)*/', $html, $skip, 0, $pos );
+				$pos  += strlen( $skip[0] );
+				$slash = false !== strpos( $skip[0], '/' );
+				if ( $pos >= $len ) {
+					break;
+				}
+				if ( '>' === $html[ $pos ] ) {
+					$pos++;
+					$done = true;
+					break;
+				}
+				preg_match( '/\G[^ \t\n\f\r\/>][^ \t\n\f\r\/>=]*/', $html, $name, 0, $pos );
+				$pos  += strlen( $name[0] );
+				$slash = false;
+				$value = '';
+				preg_match( '/\G' . $space . '*/', $html, $skip, 0, $pos );
+				if ( '=' === substr( $html, $pos + strlen( $skip[0] ), 1 ) ) {
+					$pos += strlen( $skip[0] ) + 1;
+					preg_match( '/\G' . $space . '*/', $html, $skip, 0, $pos );
+					$pos  += strlen( $skip[0] );
+					$quote = isset( $html[ $pos ] ) ? $html[ $pos ] : '';
+					if ( '"' === $quote || "'" === $quote ) {
+						$close = strpos( $html, $quote, $pos + 1 );
+						if ( false === $close ) {
+							$pos = $len;
+							break;
+						}
+						$value = substr( $html, $pos + 1, $close - $pos - 1 );
+						$pos   = $close + 1;
+					} else {
+						preg_match( '/\G[^ \t\n\f\r>]*/', $html, $bare, 0, $pos );
+						$value = $bare[0];
+						$pos  += strlen( $bare[0] );
+					}
+				}
+				$key = strtolower( $name[0] );
+				if ( ! isset( $attrs[ $key ] ) ) {
+					$attrs[ $key ] = $value;
+				}
+			}
+			$at = $pos;
+			if ( ! $done ) {
+				// A tag the markup ends inside is dropped by a browser.
+				break;
+			}
+
+			$tag = strtolower( $m[2] );
+			if ( '' === $m[1] ) {
+				$out[] = array(
+					'end'   => false,
+					'name'  => $tag,
+					'attrs' => $attrs,
+					'slash' => $slash,
+				);
+				if ( in_array( $tag, $raw, true ) ) {
+					// What follows is text, up to this element's end tag.
+					if ( 'plaintext' !== $tag && preg_match( '/<\/' . preg_quote( $tag, '/' ) . '(?=[ \t\n\f\r\/>])/i', $html, $end, PREG_OFFSET_CAPTURE, $at ) ) {
+						$at = $end[0][1];
+					} else {
+						$at = $len;
+					}
+				}
+			} else {
+				$out[] = array(
+					'end'   => true,
+					'name'  => $tag,
+					'attrs' => array(),
+					'slash' => false,
+				);
+			}
+		}
+		return $out;
+	}
+
+	/**
 	 * The classes and inline style of each element written in a block's own markup, in the order they come.
 	 *
-	 * An element is listed with the tags it sits inside and its place among the
-	 * elements of the same tag beside it, so a style moved to another element, even
-	 * of the same tag, is a change. Elements with neither class nor style are left
-	 * out, so words, links and images can change freely. Attributes are read one
-	 * after another, so text inside one attribute's value is never taken for
-	 * another, and a browser's rule that the first of an attribute written twice
-	 * counts is kept. Only formatting that cannot change the result is ignored: the
-	 * order of classes, spaces around the colons and semicolons of a style, and the
-	 * class WordPress and Spectra give an image for the file it shows.
+	 * An element is listed with the block-level tags it sits inside and its place
+	 * among the elements of its kind beside it, so a style moved to another element,
+	 * even of the same tag, is a change. Links, bold text and other inline tags have
+	 * no place of their own unless they carry a class or style, so words, links and
+	 * images can change freely round a styled word. Elements with neither class nor
+	 * style are left out. A slash written on an element that is not void is listed,
+	 * since it can make the markup after it part of that element in a reader that
+	 * counts it. Only formatting that cannot change the result is ignored: the order
+	 * of classes, spaces around the colons and semicolons of a style, and the class
+	 * WordPress and Spectra give an image for the file it shows.
 	 *
 	 * @param string[] $pieces Pieces of markup from read(), the block's own, around its children.
 	 * @return string[]
 	 */
 	private static function looks_of( $pieces ) {
-		$out   = array();
-		$void  = explode( '|', self::VOID_ALL );
-		$stack = array( array( 'tag' => '', 'seen' => array() ) );
+		$out    = array();
+		$void   = explode( '|', self::VOID_ALL );
+		$inline = explode( '|', self::INLINE );
+		$stack  = array(
+			array(
+				'tag'   => '',
+				'block' => true,
+				'seen'  => array(),
+			),
+		);
 
-		preg_match_all( '/<(\/?)([a-z][^\s\/>]*)((?:[^<>"\']|"[^"]*"|\'[^\']*\')*)>/i', implode( '', $pieces ), $tags, PREG_SET_ORDER );
-		foreach ( $tags as $tag ) {
-			$name = strtolower( $tag[2] );
+		foreach ( self::html_tokens( implode( '', $pieces ) ) as $token ) {
+			$name = $token['name'];
 
-			if ( '' !== $tag[1] ) {
+			if ( $token['end'] ) {
 				// An end tag closes the nearest open element of its name, and what was left open inside it.
 				for ( $i = count( $stack ) - 1; $i > 0; $i-- ) {
 					if ( $stack[ $i ]['tag'] === $name ) {
@@ -612,44 +747,55 @@ final class Lock {
 				continue;
 			}
 
-			$parent = count( $stack ) - 1;
-			$place  = isset( $stack[ $parent ]['seen'][ $name ] ) ? $stack[ $parent ]['seen'][ $name ] : 0;
+			$is_block = ! in_array( $name, $inline, true );
+			$class    = '';
+			$style    = '';
+			if ( isset( $token['attrs']['class'] ) ) {
+				$classes = preg_split( '/\s+/', trim( $token['attrs']['class'] ), -1, PREG_SPLIT_NO_EMPTY );
+				$classes = array_filter(
+					$classes,
+					function ( $one ) {
+						return ! preg_match( '/^(?:wp-image|uag-image)-\d+$/', $one );
+					}
+				);
+				sort( $classes );
+				$class = implode( ' ', $classes );
+			}
+			if ( isset( $token['attrs']['style'] ) ) {
+				$style = rtrim( trim( preg_replace( '/\s*([:;])\s*/', '$1', preg_replace( '/\s+/', ' ', $token['attrs']['style'] ) ) ), ';' );
+			}
+			$styled = '' !== $class || '' !== $style;
 
-			$stack[ $parent ]['seen'][ $name ] = $place + 1;
+			// The nearest block-level element it sits in keeps the count.
+			$home = count( $stack ) - 1;
+			while ( ! $stack[ $home ]['block'] ) {
+				$home--;
+			}
+			$key = $is_block ? $name : 'inline ' . $name;
+			if ( $is_block || $styled ) {
+				$place = isset( $stack[ $home ]['seen'][ $key ] ) ? $stack[ $home ]['seen'][ $key ] : 0;
 
-			$class = '';
-			$style = '';
-			$read  = array();
-			preg_match_all( '/([^\s"\'<>\/=]+)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'>]+)))?/', $tag[3], $attrs, PREG_SET_ORDER );
-			foreach ( $attrs as $attr ) {
-				$attr_name = strtolower( $attr[1] );
-				if ( ( 'class' !== $attr_name && 'style' !== $attr_name ) || isset( $read[ $attr_name ] ) ) {
-					continue;
-				}
-				$read[ $attr_name ] = true;
-				$value              = ( isset( $attr[4] ) ? $attr[4] : '' ) . ( isset( $attr[3] ) ? $attr[3] : '' ) . ( isset( $attr[2] ) ? $attr[2] : '' );
-				if ( 'class' === $attr_name ) {
-					$classes = preg_split( '/\s+/', trim( $value ), -1, PREG_SPLIT_NO_EMPTY );
-					$classes = array_filter(
-						$classes,
-						function ( $one ) {
-							return ! preg_match( '/^(?:wp-image|uag-image)-\d+$/', $one );
-						}
-					);
-					sort( $classes );
-					$class = implode( ' ', $classes );
-				} else {
-					$style = rtrim( trim( preg_replace( '/\s*([:;])\s*/', '$1', preg_replace( '/\s+/', ' ', $value ) ) ), ';' );
-				}
+				$stack[ $home ]['seen'][ $key ] = $place + 1;
 			}
 
-			if ( '' !== $class || '' !== $style ) {
-				$path  = implode( '>', array_slice( array_column( $stack, 'tag' ), 1 ) );
-				$out[] = $path . '>' . $name . '#' . $place . '|' . $class . '|' . $style;
+			if ( $styled ) {
+				$path = array();
+				foreach ( $stack as $frame ) {
+					if ( $frame['block'] && '' !== $frame['tag'] ) {
+						$path[] = $frame['tag'];
+					}
+				}
+				$path[] = $name;
+				$mark   = ! in_array( $name, $void, true ) && $token['slash'] ? '/' : '';
+				$out[]  = implode( '>', $path ) . '#' . $place . $mark . '|' . $class . '|' . $style;
 			}
 
-			if ( ! in_array( $name, $void, true ) && '/' !== substr( rtrim( $tag[3] ), -1 ) ) {
-				$stack[] = array( 'tag' => $name, 'seen' => array() );
+			if ( ! in_array( $name, $void, true ) ) {
+				$stack[] = array(
+					'tag'   => $name,
+					'block' => $is_block,
+					'seen'  => array(),
+				);
 			}
 		}
 		return $out;
