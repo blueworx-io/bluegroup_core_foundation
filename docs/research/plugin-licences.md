@@ -77,7 +77,7 @@ LatePoint add-ons (free core from wordpress.org, paid add-ons). Nothing found ye
 
 1. A person (Luke or someone he names), at go-live, on the live domain only.
 2. Never on local, test or staging sites for the Brainstorm Force plugins, because staging counts against the slot count (certain for Brainstorm Force; not confirmed for SureForms or SureRank). Object Cache Pro is the exception: its standard licence covers unlimited environments, so staging sites for a site we own may use the token (from wp-config.php). Without it the cache stops working there.
-3. After a staging refresh or a copy from live, check the copied site has not kept the live key.
+3. After a staging refresh or a copy from live, check the copied site has not kept the live key, for plugins whose key is saved in the database. Object Cache Pro is the exception: its token is a wp-config.php line, not copied with the database, so leave it in place (or set it again) or staging has no working cache.
 4. When a site is retired or handed over, deactivate it in the vendor store the same day and update the register.
 
 ### What the theme should do
@@ -85,11 +85,11 @@ LatePoint add-ons (free core from wordpress.org, paid add-ons). Nothing found ye
 Small and read-only. Nothing stores or shows a key.
 
 1. Add a "Licence" line to Plugin check for each paid plugin on `approved-plugins.json`, using a new optional field there (for example `"licence": "brainstorm-force"`) so the list stays the single place that says which plugins are paid. Today only `spectra-blocks-pro` and `object-cache-pro` are paid plugins on that list. SureForms Pro and SureRank Pro are **not** on it, so Plugin check would flag them as not approved. They need approving first (decision 8) or they get no licence line.
-2. Status words: **Active**, **Not active**, **Can't tell**, and **Not needed here** on a site where `wp_get_environment_type()` is not `production`, but only for plugins whose licence counts sites (the Brainstorm Force ones). Object Cache Pro is never "not needed": it needs its token in every environment, so show Active or Not active there too. The `licence` field should say which rule applies. For "Not active" on a live site, link to the plugin's own licence screen. Do not try to enter or fix the key from the theme.
+2. Status words: **Active**, **Not active**, **Can't tell**, and **Not needed here** on a site where `wp_get_environment_type()` is not `production`, but only for plugins where staging is confirmed to count against a site limit. Today that is Spectra Pro and Astra Pro. For SureForms Pro and SureRank Pro, show "Can't tell" off production until the vendors confirm their staging rules. Object Cache Pro is never "not needed": it needs its token in every environment, so show Active or Not active there too. The `licence` field should say which rule applies. For "Not active" on a live site, link to the plugin's own licence screen. Do not try to enter or fix the key from the theme.
 3. First version: only the link and the environment message, because how each plugin reports its status is not checked. Add real status for a plugin only after we have looked at it on a real install and it gives a stable answer. A wrong "Active" is worse than "Can't tell".
 4. On multisite, show it per subsite, since SureForms needs a key per subsite.
 5. Must not pull anything from the vendor on page load. If a status check ever calls out, it runs on demand and is cached.
-6. Add a short rule to the project template's Secrets section: licence keys follow the same rules as other keys, and a staging copy must not keep the live key.
+6. Add a short rule to the project template's Secrets section: licence keys follow the same rules as other keys, and a staging copy must not keep a database-saved live key. A wp-config.php token that the vendor allows on staging (Object Cache Pro) stays in place.
 
 ## Decisions for Luke
 
