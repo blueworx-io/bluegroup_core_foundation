@@ -11,6 +11,9 @@ corner and width names, before build starts. It lists every mismatch; a correct 
   files, plus `--gutter` (page edges), `--section-space` (gap between sections) and `--overlay`
   (behind dialogs). In Figma those three keep their names as they are: `gutter`,
   `section-space`, `overlay`.
+- `width/page` has three modes in Figma (Desktop, Tablet, Phone), one for each Content width on the
+  site's Design screen. It is still one name. The check compares names only, so compare the three
+  numbers with the Design screen by eye.
 - **Missing:** the theme has the name, the Figma file does not.
 - **Extra:** the Figma file has a variable the theme has no name for.
 - **Misnamed:** the Figma name is nearly right (`Color/Primary`, `colour/primary`,
