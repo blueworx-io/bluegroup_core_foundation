@@ -1,5 +1,9 @@
 # Changelog
 
+## Client Figma files: three page widths
+
+- The page width in a client's Figma file now has a desktop, a tablet and a phone value, matching Content width on the theme's Design screen (theme 2.49.0).
+
 ## Design system: example settings screen no longer says keys are encrypted
 
 - The example secret key field said keys are "stored encrypted", which isn't true of anything we build. It now says only the last 4 characters are shown again, and that live sites should set the key in wp-config.php.
