@@ -519,4 +519,17 @@ final class PageLockApprovedBlocksTest extends TestCase {
 		$this->assertFalse( Lock::refuses( $list( '' ), $hidden ), 'hidden' );
 		$this->assertFalse( Lock::refuses( $hidden, $list( '' ) ), 'shown again' );
 	}
+
+	public function test_columns_cannot_trade_places_while_a_list_entry_is_edited(): void {
+		$page = static function ( array ...$columns ): string {
+			$out = '';
+			foreach ( $columns as $column ) {
+				$out .= '<!-- wp:column {"width":"' . $column[0] . '"} --><div class="wp-block-column" style="flex-basis:' . $column[0] . '"><!-- wp:list --><ul class="wp-block-list"><!-- wp:list-item --><li>' . $column[1] . '</li><!-- /wp:list-item --></ul><!-- /wp:list --></div><!-- /wp:column -->';
+			}
+			return '<!-- wp:columns --><div class="wp-block-columns">' . $out . '</div><!-- /wp:columns -->';
+		};
+		$was = $page( array( '30%', 'A' ), array( '70%', 'B' ) );
+		$this->assertTrue( Lock::refuses( $was, $page( array( '70%', 'B, edited' ), array( '30%', 'A' ) ) ), 'swapped and edited' );
+		$this->assertFalse( Lock::refuses( $was, $page( array( '30%', 'B' ), array( '70%', 'A, edited' ) ) ), 'only words' );
+	}
 }

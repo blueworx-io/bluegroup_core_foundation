@@ -2950,17 +2950,33 @@ final class Lock {
 	 * places left once the dead ends are gone form a loop, which is a move. A
 	 * section copied over another, or rewritten, always leaves a dead end.
 	 *
+	 * Looked at twice: with the entries of plain lists, for sections that differ
+	 * only there, and without, for sections moved while an entry was edited.
+	 *
 	 * @param array $was   Block as saved.
 	 * @param array $now   Block being saved, of the same shape.
 	 * @param int[] $slots Places of the children to compare.
 	 * @return bool
 	 */
 	private static function trades_places( $was, $now, $slots ) {
+		return self::loops( $was, $now, $slots, true ) || self::loops( $was, $now, $slots, false );
+	}
+
+	/**
+	 * Whether the changed places among these children form a loop.
+	 *
+	 * @param array $was     Block as saved.
+	 * @param array $now     Block being saved, of the same shape.
+	 * @param int[] $slots   Places of the children to compare.
+	 * @param bool  $entries Whether the entries of plain lists count.
+	 * @return bool
+	 */
+	private static function loops( $was, $now, $slots, $entries ) {
 		$old = array();
 		$new = array();
 		foreach ( $slots as $i ) {
-			$before = self::fingerprint( $was['children'][ $i ] );
-			$after  = self::fingerprint( $now['children'][ $i ] );
+			$before = self::fingerprint( $was['children'][ $i ], $entries );
+			$after  = self::fingerprint( $now['children'][ $i ], $entries );
 			if ( $before !== $after ) {
 				$old[ $i ] = $before;
 				$new[ $i ] = $after;
@@ -2980,17 +2996,23 @@ final class Lock {
 	/**
 	 * Everything in a block but its id, so two copies of it compare equal.
 	 *
-	 * @param array $node Block from read().
+	 * @param array $node    Block from read().
+	 * @param bool  $entries Whether to count the entries of plain lists.
 	 * @return string
 	 */
-	private static function fingerprint( $node ) {
+	private static function fingerprint( $node, $entries = true ) {
+		$skip  = ! $entries && self::plain( $node );
+		$parts = array();
+		foreach ( $skip ? array() : $node['children'] as $child ) {
+			$parts[] = self::fingerprint( $child, $entries );
+		}
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- compared here and thrown away.
 		return serialize(
 			array(
 				$node['name'],
 				self::sorted( (array) json_decode( self::unmark( $node['attrs'] ), true ) ),
-				array_map( 'trim', $node['html'] ),
-				array_map( array( self::class, 'fingerprint' ), $node['children'] ),
+				$skip ? array() : array_map( 'trim', $node['html'] ),
+				$parts,
 			)
 		);
 	}
