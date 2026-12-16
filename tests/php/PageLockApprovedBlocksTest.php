@@ -473,4 +473,21 @@ final class PageLockApprovedBlocksTest extends TestCase {
 		$more = '<!-- wp:bwx/faq --><div><!-- wp:bwx/faq-item /--><!-- wp:bwx/faq-item /--></div><!-- /wp:bwx/faq -->';
 		$this->assertFalse( Lock::refuses( $page, $more ) );
 	}
+
+	/** Spectra's editor gives every block an id, the wrapper in a list item included: that does not make it a card. */
+	public function test_list_items_saved_by_spectras_editor_can_come_and_go(): void {
+		$item = static function ( string $id, string $words, string $wrapper = '' ): string {
+			return '<!-- wp:spectra/list-child-item {"index":1,"spectraId":"i' . $id . '"} --><!-- wp:spectra/list-child-icon {"itemIndex":1,"spectraId":"c' . $id . '"} /-->'
+				. '<!-- wp:spectra/container {"variationSelected":true,"spectraId":"w' . $id . '"' . $wrapper . '} --><!-- wp:spectra/content {"text":"' . $words . '","spectraId":"t' . $id . '"} /--><!-- /wp:spectra/container --><!-- /wp:spectra/list-child-item -->';
+		};
+		$page = static function ( string $items ): string {
+			return '<!-- wp:spectra/list {"spectraId":"l"} -->' . $items . '<!-- /wp:spectra/list -->';
+		};
+		$two = $page( $item( '1', 'One' ) . $item( '2', 'Two' ) );
+		$this->assertFalse( Lock::refuses( $two, $page( $item( '1', 'One' ) . $item( '2', 'Two' ) . $item( '3', 'Three' ) ) ), 'added' );
+		$this->assertFalse( Lock::refuses( $two, $page( $item( '2', 'Two' ) ) ), 'removed' );
+
+		$card = $page( $item( '1', 'One' ) . $item( '2', 'Two', ',"backgroundColor":"primary"' ) );
+		$this->assertTrue( Lock::refuses( $card, $page( $item( '1', 'One' ) ) ), 'a styled card stays locked' );
+	}
 }
