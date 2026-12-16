@@ -504,5 +504,8 @@ final class PageLockStylesTest extends TestCase {
 		$this->assertTrue( Lock::refuses( $was, self::text( 'Hello big World' ) ), 'taken off' );
 		$this->assertFalse( Lock::refuses( $was, self::text( '<strong>Hello</strong> <mark style="color:red"><em>big</em></mark> <a href="/x">World</a>' ) ), 'bold, italics and a link' );
 		$this->assertFalse( Lock::refuses( $was, self::text( 'Hello <mark style="color:red">small</mark> World' ) ), 'new words' );
+		$class_first = self::text( 'Hello <mark class="has-inline-color" style="color:red">big</mark> World' );
+		$style_first = self::text( '<strong>Hello</strong> <mark style="color:red" class="has-inline-color">big</mark> World' );
+		$this->assertFalse( Lock::refuses( $class_first, $style_first ), 'the same colour, written in another order' );
 	}
 }

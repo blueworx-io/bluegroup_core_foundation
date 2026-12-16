@@ -921,6 +921,7 @@ final class Lock {
 			if ( ! $tokens[0]['end'] ) {
 				if ( ! in_array( $name, explode( '|', self::VOID_ALL ), true ) ) {
 					$style  = array_filter( array_intersect_key( $tokens[0]['attrs'], array( 'class' => 1, 'style' => 1 ) ), 'strlen' );
+					ksort( $style );
 					$open[] = array( $name, $style ? $name . json_encode( $style ) : '' );
 				}
 				continue;
