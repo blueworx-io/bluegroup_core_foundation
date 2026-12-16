@@ -262,6 +262,9 @@ final class Lock {
 		'spectra/list-child-icon' => array( 'itemIndex', 'isNested' ),
 	);
 
+	/** Whether a text block is straight on the page, which Spectra's editor fills in when it opens one saved without. */
+	const ROOT_FLAG = 'isRootBlock';
+
 	/** What a block in a list may carry when Spectra has just made it. The wrapper's are in WRAPPER_SETTINGS. */
 	const NEW_IN_LIST = array(
 		'spectra/list'            => array( 'listType' => array( 'unordered' ) ),
@@ -737,7 +740,22 @@ final class Lock {
 		if ( ! $was['children'] ) {
 			return false;
 		}
-		return self::restyled( $was, $now, self::style_namespaces(), self::content_attributes(), $was );
+		// Spectra's styles are matched to a block's id, so a second block may only have an id if it looks the same:
+		// the editor's Duplicate leaves a copied list item with the ids of the first.
+		$content = self::content_attributes();
+		$had     = array_count_values( self::own_ids( self::inside( $was ) ) );
+		$looks   = array();
+		foreach ( self::inside( $now ) as $node ) {
+			foreach ( self::own_ids( array( $node ) ) as $id ) {
+				$looks[ $id ][] = array( $node['name'], self::look_in_list( $node, $content ) );
+			}
+		}
+		foreach ( $looks as $id => $blocks ) {
+			if ( count( $blocks ) > max( 1, isset( $had[ $id ] ) ? $had[ $id ] : 0 ) && array_keys( $blocks, $blocks[0], true ) !== array_keys( $blocks ) ) {
+				return true;
+			}
+		}
+		return self::restyled( $was, $now, self::style_namespaces(), $content, true );
 	}
 
 	/**
@@ -747,11 +765,10 @@ final class Lock {
 	 * @param array    $now        Block being saved.
 	 * @param string[] $namespaces Namespaces whose style is kept.
 	 * @param string[] $content    Settings that may change.
-	 * @param array    $page       The whole page as saved.
+	 * @param bool     $top        Whether the blocks are straight on the page.
 	 * @return bool
 	 */
-	private static function restyled( $was, $now, $namespaces, $content, $page ) {
-		$top = $was === $page;
+	private static function restyled( $was, $now, $namespaces, $content, $top = false ) {
 		foreach ( $now['children'] as $i => $child ) {
 			if ( ! isset( $was['children'][ $i ] ) ) {
 				continue;
@@ -771,7 +788,7 @@ final class Lock {
 						if ( array_key_exists( $key, $before ) ) {
 							continue;
 						}
-						if ( ( in_array( $key, $fills, true ) && is_string( $value ) && '' !== $value ) || ( array_key_exists( $key, $adds ) && $adds[ $key ] === $value ) ) {
+						if ( ( in_array( $key, $fills, true ) && is_string( $value ) && '' !== $value ) || ( array_key_exists( $key, $adds ) && $adds[ $key ] === $value ) || ( self::ROOT_FLAG === $key && $top === $value ) ) {
 							unset( $after[ $key ] );
 						}
 					}
@@ -780,11 +797,18 @@ final class Lock {
 				if ( $before !== $after || self::looks_of( $old['html'] ) !== self::looks_of( $child['html'] ) ) {
 					return true;
 				}
+				// Words can go, and a coloured word with them, but no colour can be put on others.
+				$had = array_count_values( self::text_styles( $old['attrs'], $content ) );
+				foreach ( array_count_values( self::text_styles( $child['attrs'], $content ) ) as $style => $count ) {
+					if ( $count > ( isset( $had[ $style ] ) ? $had[ $style ] : 0 ) ) {
+						return true;
+					}
+				}
 			}
 			// The items of a list of plain items come and go, so they are not matched by where they sit.
 			$changed = self::plain( $old ) && self::plain( $child )
-				? self::restyles_items( $old, $child, $namespaces, $content, $page )
-				: self::restyled( $old, $child, $namespaces, $content, $page );
+				? self::restyles_items( $old, $child, $namespaces, $content )
+				: self::restyled( $old, $child, $namespaces, $content );
 			if ( $changed ) {
 				return true;
 			}
@@ -804,31 +828,74 @@ final class Lock {
 	 * @param array    $now        List being saved.
 	 * @param string[] $namespaces Namespaces whose style is kept.
 	 * @param string[] $content    Settings that may change.
-	 * @param array    $page       The whole page as saved.
 	 * @return bool
 	 */
-	private static function restyles_items( $was, $now, $namespaces, $content, $page ) {
-		$old   = self::inside( $was );
+	private static function restyles_items( $was, $now, $namespaces, $content ) {
+		$words = array();
 		$known = array( $was['name'] => array( self::look_in_list( $was, $content ) ) );
-		foreach ( $old as $node ) {
+		foreach ( self::inside( $was ) as $node ) {
 			$known[ $node['name'] ][] = self::look_in_list( $node, $content );
+			$words                    = array_merge( $words, self::text_styles( $node['attrs'], $content ) );
 		}
-		// Spectra's styles are matched to a block's id, so a new item may not take one from elsewhere on the page.
-		$taken = array_diff( self::own_ids( self::inside( $page ) ), self::own_ids( $old ) );
+		return self::brings_style( $now, $known, $words, $namespaces, $content );
+	}
 
-		foreach ( self::inside( $now ) as $node ) {
-			if ( ! in_array( strstr( $node['name'], '/', true ), $namespaces, true ) ) {
-				continue;
+	/**
+	 * Whether anything in a list looks like nothing that was in it, nor like a new block.
+	 *
+	 * @param array    $list       List being saved, or an item or part of one.
+	 * @param array[]  $known      Looks the list had, by block name.
+	 * @param string[] $words      Styles its words had.
+	 * @param string[] $namespaces Namespaces whose style is kept.
+	 * @param string[] $content    Settings that may change.
+	 * @param array    $nearest    The list the block sits in, when it is not a list itself.
+	 * @return bool
+	 */
+	private static function brings_style( $list, $known, $words, $namespaces, $content, $nearest = array() ) {
+		$nearest = self::is_list( $list['name'] ) ? $list : $nearest;
+		foreach ( $list['children'] as $node ) {
+			if ( in_array( strstr( $node['name'], '/', true ), $namespaces, true ) ) {
+				$look = self::look_in_list( $node, $content );
+				$seen = isset( $known[ $node['name'] ] ) && in_array( $look, $known[ $node['name'] ], true );
+				if ( ( ! $seen && ! self::looks_new( $node, $look, $nearest ) ) || array_diff( self::text_styles( $node['attrs'], $content ), $words ) ) {
+					return true;
+				}
 			}
-			if ( array_intersect( self::own_ids( array( $node ) ), $taken ) ) {
-				return true;
-			}
-			$look = self::look_in_list( $node, $content );
-			if ( ( ! isset( $known[ $node['name'] ] ) || ! in_array( $look, $known[ $node['name'] ], true ) ) && ! self::looks_new( $node, $look, $now ) ) {
+			if ( self::brings_style( $node, $known, $words, $namespaces, $content, $nearest ) ) {
 				return true;
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * The styles put on words inside a block's text settings: a colour, a font, a class.
+	 *
+	 * Spectra keeps its words in a setting, with their formatting. Bold, italics
+	 * and links carry no style and are not listed.
+	 *
+	 * @param string   $attrs   Settings, as written, or ''.
+	 * @param string[] $content Settings that may change.
+	 * @return string[]
+	 */
+	private static function text_styles( $attrs, $content ) {
+		$out  = array();
+		$text = array_intersect_key( (array) json_decode( $attrs, true ), array_flip( $content ) );
+		unset( $text['metadata'] );
+		foreach ( $text as $value ) {
+			if ( ! is_string( $value ) || false === strpos( $value, '<' ) ) {
+				continue;
+			}
+			foreach ( self::html_tokens( $value ) as $token ) {
+				$whole = isset( self::words( self::STYLE_TAGS . '|svg|math' )[ $token['name'] ] );
+				$style = $whole ? $token['attrs'] : array_intersect_key( $token['attrs'], array( 'class' => 1, 'style' => 1 ) );
+				if ( ! $token['end'] && ( $whole || array_filter( $style, 'strlen' ) ) ) {
+					ksort( $style );
+					$out[] = $token['name'] . ' ' . json_encode( $style ) . ( isset( $token['text'] ) ? $token['text'] : '' );
+				}
+			}
+		}
+		return $out;
 	}
 
 	/**
@@ -878,7 +945,12 @@ final class Lock {
 			// The older Spectra blocks write their id into their class.
 			$html = preg_replace( '/(?<![\w-])uagb-block-' . preg_quote( $id, '/' ) . '(?![\w-])/', 'uagb-block-own', $html );
 		}
-		return array( self::styles_of( $node['attrs'], array_merge( self::may_change( $node['name'], $content ), self::FILLED_IN ) ), self::looks_of( $html ) );
+		$styles = self::styles_of( $node['attrs'], array_merge( self::may_change( $node['name'], $content ), self::FILLED_IN ) );
+		// Nothing in a list is straight on the page, so the flag only says what is already so.
+		if ( is_array( $styles ) && isset( $styles[ self::ROOT_FLAG ] ) && false === $styles[ self::ROOT_FLAG ] ) {
+			unset( $styles[ self::ROOT_FLAG ] );
+		}
+		return array( $styles, self::looks_of( $html ) );
 	}
 
 	/**
@@ -886,7 +958,7 @@ final class Lock {
 	 *
 	 * @param array $node Block from read().
 	 * @param array $look From look_in_list().
-	 * @param array $list The list being saved. A new icon takes its turn and direction from it.
+	 * @param array $list The list it sits in, as saved now. A new icon takes its turn and direction from it.
 	 * @return bool
 	 */
 	private static function looks_new( $node, $look, $list ) {
@@ -1257,7 +1329,8 @@ final class Lock {
 
 			if ( ! in_array( $name, $void, true ) ) {
 				$stack[] = array(
-					'tag'   => $name,
+					// Which of the elements of its kind it is, so a style moved to the same place in another shows.
+					'tag'   => $is_block ? $name . '#' . $place : $name,
 					'block' => $is_block,
 					'shows' => $shows,
 					'seen'  => array(),
@@ -3630,7 +3703,7 @@ final class Lock {
 		wp_enqueue_script(
 			'blueworx-page-lock',
 			self::$url . 'v1/page-lock.js',
-			array( 'wp-plugins', 'wp-editor', 'wp-components', 'wp-data', 'wp-element', 'wp-hooks', 'wp-block-editor' ),
+			array( 'wp-plugins', 'wp-editor', 'wp-components', 'wp-data', 'wp-element', 'wp-hooks', 'wp-block-editor', 'wp-i18n' ),
 			self::$version,
 			true
 		);
@@ -3654,6 +3727,7 @@ final class Lock {
 					'help'     => __( 'Everyone else can change the words, images and links on this page, but not add, move or remove sections.', 'blueworx-page-lock' ),
 					'unlocked' => __( 'Anyone who can edit this page can change its sections.', 'blueworx-page-lock' ),
 					'locked'   => __( 'This page is locked. You can change its words, images and links, but not add, move or remove sections.', 'blueworx-page-lock' ),
+					'address'     => __( 'Map address', 'blueworx-page-lock' ),
 					'visibility'  => __( 'Show or hide', 'blueworx-page-lock' ),
 					'hideDesktop' => __( 'Hide on desktop', 'blueworx-page-lock' ),
 					'hideTablet'  => __( 'Hide on tablet', 'blueworx-page-lock' ),

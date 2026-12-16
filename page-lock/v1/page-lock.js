@@ -54,6 +54,13 @@
 		if ( ! hidingStyles ) {
 			return;
 		}
+		// Spectra's own button for turning text into a heading, named in the
+		// person's language. The server keeps the tag as built.
+		if ( wp.i18n ) {
+			var tagButton = document.createElement( 'style' );
+			tagButton.textContent = 'body.' + styleClass + ' .block-editor-block-toolbar [aria-label=' + JSON.stringify( wp.i18n.__( 'Change HTML tag', 'spectra-blocks' ) ) + ']{display:none!important}';
+			document.head.appendChild( tagButton );
+		}
 		var last = null;
 		wp.data.subscribe( function () {
 			var blockEditor = wp.data.select( 'core/block-editor' );
@@ -122,13 +129,54 @@
 		);
 	}
 
+	// A map's address is content, and Spectra offers it only in the sidebar.
+	function AddressControl( props ) {
+		return h(
+			wp.blockEditor.BlockControls,
+			{ group: 'other' },
+			h( wp.components.Dropdown, {
+				popoverProps: { placement: 'bottom-start' },
+				renderToggle: function ( state ) {
+					return h( wp.components.ToolbarButton, {
+						icon: 'location',
+						label: config.copy.address,
+						onClick: state.onToggle,
+						isPressed: state.isOpen,
+						'aria-expanded': state.isOpen,
+					} );
+				},
+				renderContent: function () {
+					return h(
+						'div',
+						{ style: { padding: '12px', minWidth: '260px' } },
+						h( wp.components.TextControl, {
+							__nextHasNoMarginBottom: true,
+							__next40pxDefaultSize: true,
+							label: config.copy.address,
+							value: props.attributes.address || '',
+							onChange: function ( value ) {
+								props.setAttributes( { address: value } );
+							},
+						} )
+					);
+				},
+			} )
+		);
+	}
+
 	if ( wp.hooks && wp.blockEditor && wp.blockEditor.BlockControls ) {
 		wp.hooks.addFilter( 'editor.BlockEdit', 'blueworx-page-lock/visibility', function ( BlockEdit ) {
 			return function ( props ) {
 				if ( ! hidingStyles || ! props.isSelected || ! keepsStyle( props.name ) ) {
 					return h( BlockEdit, props );
 				}
-				return h( wp.element.Fragment, null, h( BlockEdit, props ), h( VisibilityControl, props ) );
+				return h(
+					wp.element.Fragment,
+					null,
+					h( BlockEdit, props ),
+					/\/google-map$/.test( props.name ) ? h( AddressControl, props ) : null,
+					h( VisibilityControl, props )
+				);
 			};
 		} );
 	}

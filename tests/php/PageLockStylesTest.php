@@ -455,4 +455,45 @@ final class PageLockStylesTest extends TestCase {
 		$post = $this->page( 1, self::section( self::BUILT ), false );
 		$this->assertFalse( Lock::hides_style_controls( $post ) );
 	}
+
+	// Formatting inside a text setting.
+
+	private static function text( string $text, array $more = [] ): string {
+		return '<!-- wp:spectra/container {"spectraId":"c"} --><!-- wp:spectra/content ' . json_encode( [ 'text' => $text, 'spectraId' => 't' ] + $more ) . ' /--><!-- /wp:spectra/container -->';
+	}
+
+	public function test_a_colour_put_on_words_inside_a_text_setting_is_refused(): void {
+		$red = '<mark style="color:red" class="has-inline-color">World</mark>';
+		$was = self::text( 'Hello World' );
+		$this->assertTrue( Lock::refuses( $was, self::text( 'Hello ' . $red ) ), 'added' );
+		$this->assertTrue( Lock::refuses( self::text( 'Hello ' . $red ), self::text( 'Hello ' . str_replace( 'red', 'blue', $red ) ) ), 'changed' );
+		$this->assertTrue( Lock::refuses( self::text( 'Hello ' . $red ), self::text( $red . ' ' . $red ) ), 'used twice' );
+	}
+
+	public function test_words_links_and_bold_inside_a_text_setting_go_through(): void {
+		$red = '<mark style="color:red" class="has-inline-color">World</mark>';
+		$was = self::text( 'Hello ' . $red );
+		$this->assertFalse( Lock::refuses( $was, self::text( '<strong>Hi</strong> <a href="/x">there</a> ' . str_replace( 'World', 'Moon', $red ) ) ) );
+		$this->assertFalse( Lock::refuses( $was, self::text( 'The coloured word is deleted' ) ) );
+	}
+
+	public function test_the_flag_spectra_fills_in_on_text_is_let_through_where_it_is_true(): void {
+		$this->assertFalse( Lock::refuses( self::text( 'A' ), self::text( 'B', [ 'isRootBlock' => false ] ) ), 'inside a container' );
+		$this->assertTrue( Lock::refuses( self::text( 'A' ), self::text( 'B', [ 'isRootBlock' => true ] ) ), 'not true there' );
+		$top = '<!-- wp:spectra/content {"text":"A"} /-->';
+		$this->assertFalse( Lock::refuses( $top, '<!-- wp:spectra/content {"text":"A","isRootBlock":true} /-->' ), 'straight on the page' );
+	}
+
+	public function test_an_id_filled_in_cannot_be_one_a_block_that_looks_different_has(): void {
+		$was = '<!-- wp:spectra/button {"spectraId":"a","width":"1"} /--><!-- wp:spectra/button /--><!-- wp:spectra/button /-->';
+		$this->assertTrue( Lock::refuses( $was, str_replace( '<!-- wp:spectra/button /--><!-- wp:spectra/button /-->', '<!-- wp:spectra/button {"spectraId":"a"} /--><!-- wp:spectra/button /-->', $was ) ) );
+		$this->assertFalse( Lock::refuses( $was, str_replace( '<!-- wp:spectra/button /-->', '<!-- wp:spectra/button {"spectraId":"b"} /-->', $was ) ), 'two that look the same' );
+	}
+
+	public function test_a_style_moved_between_wrappers_of_the_same_tag_is_refused(): void {
+		$this->assertTrue( Lock::refuses(
+			self::box( '<section><p class="big">A</p></section><section><p>B</p></section>' ),
+			self::box( '<section><p>A</p></section><section><p class="big">B</p></section>' )
+		) );
+	}
 }

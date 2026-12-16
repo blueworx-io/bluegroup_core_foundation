@@ -132,4 +132,33 @@ final class PageLockListStylesTest extends TestCase {
 		$this->assertTrue( Lock::refuses( $was, self::old_page( $one, $two, self::old_item( 'b3', 'Three', [ 'icon_color' => 'red' ] ) ) ), 'added with a colour' );
 		$this->assertTrue( Lock::refuses( $was, self::old_page( $one, $two, self::old_item( 'b3', 'Three', [], ' huge' ) ) ), 'added with a class' );
 	}
+
+	public function test_a_new_item_cannot_bring_coloured_words(): void {
+		$one = self::item( 'One', 1 );
+		$two = str_replace( '"text":"Two"', '"text":' . json_encode( '<mark style="color:red">Two</mark>' ), self::item( 'Two', 2 ) );
+		$this->assertTrue( Lock::refuses( self::page( $one ), self::page( $one, $two ) ) );
+		$this->assertFalse( Lock::refuses( self::page( $one, $two ), self::page( $two ) ), 'one that was there stays' );
+	}
+
+	public function test_the_flag_spectra_fills_in_on_the_words_of_an_item_is_let_through(): void {
+		$one = self::item( 'One', 1, [], [], [ 'fontSize' => 'large' ] );
+		$this->assertFalse( Lock::refuses( self::page( $one ), self::page( self::item( 'One', 1, [], [], [ 'fontSize' => 'large', 'isRootBlock' => false ] ) ) ) );
+		$this->assertFalse( Lock::refuses( self::page( $one ), self::page( $one, self::item( 'Two', 2, [], [], [ 'isRootBlock' => false ] ) ) ) );
+	}
+
+	public function test_a_new_icon_takes_its_turn_from_the_list_it_is_in(): void {
+		$page = static function ( string $inner ): string {
+			return '<!-- wp:spectra/list {"spectraId":"outer"} --><!-- wp:spectra/list {"rotation":45,"spectraId":"inner"} -->' . $inner . '<!-- /wp:spectra/list --><!-- /wp:spectra/list -->';
+		};
+		$this->assertFalse( Lock::refuses( $page( '' ), $page( self::item( 'One', 1, [], [ 'rotation' => 45 ] ) ) ) );
+		$this->assertTrue( Lock::refuses( $page( '' ), $page( self::item( 'One', 1, [], [ 'rotation' => 90 ] ) ) ) );
+	}
+
+	public function test_an_item_duplicated_in_the_editor_keeps_its_ids(): void {
+		$one = self::item( 'One', 1, self::RED );
+		$two = self::item( 'Two', 2 );
+		$was = self::page( $one, $two );
+		$this->assertFalse( Lock::refuses( $was, self::page( $one, $one, $two ) ) );
+		$this->assertTrue( Lock::refuses( $was, self::page( $one, $two, str_replace( 'i-Two', 'i-One', $two ) ) ), 'the id of one with the look of another' );
+	}
 }

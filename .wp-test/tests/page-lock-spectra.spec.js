@@ -356,6 +356,13 @@ test('a client can add and remove the items of a Spectra list in the editor, but
   expect(await saveInEditor()).toEqual({ ok: true, error: [] });
   expect(await rawOf()).toContain('Third item');
 
+  // An item copied with the editor's own Duplicate: Spectra gives the copy ids of its own.
+  await cp.evaluate((item) => wp.data.dispatch('core/block-editor').duplicateBlocks([item]), (await list()).items[0]);
+  await expect.poll(async () => (await list()).items.length, { message: 'an item was duplicated' }).toBe(4);
+  await cp.waitForTimeout(3000);
+  expect(await saveInEditor()).toEqual({ ok: true, error: [] });
+  await cp.evaluate((item) => wp.data.dispatch('core/block-editor').removeBlock(item), (await list()).items[1]);
+
   // The first item, the red one, taken off.
   await cp.evaluate((item) => wp.data.dispatch('core/block-editor').removeBlock(item), (await list()).items[0]);
   await expect.poll(async () => (await list()).items.length, { message: 'an item was removed' }).toBe(2);
@@ -371,4 +378,52 @@ test('a client can add and remove the items of a Spectra list in the editor, but
   const refused = await cp.request.post(`/wp-json/wp/v2/pages/${id}`, { headers: { 'X-WP-Nonce': nonce }, data: { content: styled } });
   expect(refused.status()).toBe(403);
   await context.close();
+});
+
+test('a client can change a map address from the toolbar, and is not offered a new HTML tag', async ({ page, browser }) => {
+  test.setTimeout(300000);
+  const headers = { 'X-WP-Nonce': await nonceFor(page) };
+  const made = await page.request.post('/wp-json/wp/v2/pages', {
+    headers,
+    data: { title: `Spectra map ${Date.now()}`, status: 'publish', content: '<!-- wp:spectra/content {"text":"Words"} /-->\n\n<!-- wp:spectra/google-map {"address":"Old address"} /-->' },
+  });
+  expect(made.ok(), await made.text()).toBeTruthy();
+  const id = (await made.json()).id;
+
+  const { context, page: cp } = await asClient(browser);
+  await cp.goto(`/wp-admin/post.php?post=${id}&action=edit`);
+  await waitForEditor(cp);
+  const select = (name) => cp.evaluate((wanted) => {
+    const block = wp.data.select('core/block-editor').getBlocks().find((b) => b.name === wanted);
+    wp.data.dispatch('core/block-editor').selectBlock(block.clientId);
+  }, name);
+
+  // Selected again until its toolbar shows: the editor may still be settling.
+  const toolbarOf = (name) => expect(async () => {
+    await select(name);
+    await expect(cp.getByRole('button', { name: 'Show or hide' })).toBeVisible({ timeout: 3000 });
+  }).toPass({ timeout: 90000 });
+  await toolbarOf('spectra/content');
+  const tag = cp.locator('.block-editor-block-toolbar [aria-label="Change HTML tag"]');
+  await expect(tag).toHaveCount(1);
+  await expect(tag).toBeHidden();
+
+  await toolbarOf('spectra/google-map');
+  await cp.getByRole('button', { name: 'Map address' }).click();
+  await cp.getByRole('textbox', { name: 'Map address' }).fill('New address');
+  // A wording edit on a page a tool wrote, with whatever Spectra filled in as it opened.
+  await cp.evaluate(() => {
+    const block = wp.data.select('core/block-editor').getBlocks().find((b) => b.name === 'spectra/content');
+    wp.data.dispatch('core/block-editor').updateBlockAttributes(block.clientId, { text: 'New words' });
+  });
+  const saved = await cp.evaluate(async () => {
+    await wp.data.dispatch('core/editor').savePost();
+    return wp.data.select('core/editor').didPostSaveRequestSucceed();
+  });
+  expect(saved).toBe(true);
+  await context.close();
+  const raw = (await (await page.request.get(`/wp-json/wp/v2/pages/${id}?context=edit`, { headers })).json()).content.raw;
+  expect(raw).toContain('New address');
+  expect(raw).toContain('New words');
+  expect(raw).toContain('"isRootBlock":true');
 });

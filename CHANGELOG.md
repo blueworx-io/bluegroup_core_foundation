@@ -12,6 +12,7 @@
 - Restoring an old revision that has other styles is refused, the same as one with other sections.
 - New test page for the lock with free Spectra Blocks, installed from wordpress.org when the test runs. Spectra Blocks Pro is checked by hand on staging.
 - In a Spectra list, a client can add, remove and reorder items. A new item may look like the others in the list or like a new plain one, but cannot bring a style of its own.
+- A client cannot put a colour or font on words with the text toolbar, and is not offered the button that turns text into a heading. A map's address can be changed from its toolbar.
 - Recipe Book: the lock now covers Spectra blocks.
 
 ## Page lock 1.1.3: offers standard, Spectra, SureForms and the site's own blocks
