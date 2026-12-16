@@ -5,7 +5,7 @@
  * Every page is locked from the moment it is created. On a locked page anyone
  * who is not an administrator — a client, or a connected tool such as Claude —
  * can change words, images, links and list items, but cannot add, move or
- * remove a section. Only an administrator can lock or unlock a page.
+ * remove a section, button, card or column. Only an administrator can lock or unlock a page.
  *
  * The lock is one post meta flag that only administrators may write. The
  * server checks every save, wherever it came from: the shape of the page
@@ -18,7 +18,8 @@
  * saved once. After that the shape is fixed.
  *
  * In the block editor, someone who may not change a locked page also gets:
- * only the site's own section blocks, no code editor, no add-block button
+ * only the approved blocks (standard WordPress blocks, Spectra, SureForms and
+ * the site's own), no code editor, no add-block button
  * once the page has a layout, and the page structure panel open. That is a
  * courtesy so they are not offered controls that would fail; the server check
  * is the guarantee.
@@ -108,6 +109,56 @@ final class Lock {
 	/** Hides the add-block button, which stays on screen, greyed out, when the editor is locked. */
 	const NO_ADD_BUTTON = '.editor-document-tools__inserter-toggle,.edit-post-header-toolbar__inserter-toggle{display:none!important}';
 
+	/** Block namespaces a client is offered on a locked page besides the site's own: standard WordPress blocks, Spectra and SureForms. */
+	const APPROVED_NAMESPACES = array( 'core', 'spectra', 'srfm' );
+
+	/** Standard WordPress blocks that run raw code, so a client is never offered them. */
+	const REFUSED_BLOCKS = array( 'core/html', 'core/shortcode', 'core/freeform', 'core/missing' );
+
+	/** The namespaces of the site's own blocks, unless the site names them. */
+	const OWN_NAMESPACES = array( 'bwx', 'blueworx' );
+
+	/** Blocks that are lists: a client may add, remove and reorder their items. Sites add their own with the `blueworx_page_lock_list_blocks` filter (names), and name the items with `blueworx_page_lock_list_items`. */
+	const LIST_BLOCKS = array( 'core/list', 'spectra/list', 'uagb/icon-list' );
+
+	/** The blocks that are the items of each list. */
+	const LIST_ITEMS = array(
+		'core/list'      => array( 'core/list-item' ),
+		'spectra/list'   => array( 'spectra/list-child-item' ),
+		'uagb/icon-list' => array( 'uagb/icon-list-child' ),
+	);
+
+	/**
+	 * What each part of a list item may hold, each block at most once (lines of words may repeat): the item's own icon
+	 * and container, the words, and a list inside. Anything else in an item, or a second of any part, is layout, so the
+	 * list is then fixed like the rest of the page. An item or part not named here may hold only words.
+	 * The `blueworx_page_lock_list_item_parts` filter changes it.
+	 */
+	const ITEM_PARTS = array(
+		'core/list-item'          => array( 'core/list' ),
+		'spectra/list-child-item' => array( 'spectra/list-child-icon', 'spectra/container' ),
+		'spectra/list-child-icon' => array(),
+		'spectra/container'       => array( 'spectra/content', 'spectra/list' ),
+		'spectra/content'         => array(),
+		'uagb/icon-list-child'    => array(),
+	);
+
+	/** Parts of a list item that are lines of words: pressing Enter adds another, so an item may hold more than one. */
+	const LINES = array( 'spectra/content' );
+
+	/**
+	 * The settings a part may have and still be the plain wrapper Spectra puts in every new item. A part with any other
+	 * setting (a colour, a border, padding, a class of its own) is a styled card, and so is layout.
+	 */
+	const WRAPPER_SETTINGS = array(
+		'spectra/container' => array(
+			'variationSelected' => array( true, false ),
+			'htmlTag'           => array( 'div' ),
+			'layout'            => array( array( 'type' => 'default' ) ),
+			'className'         => array( 'spectra-no-padding spectra-no-width spectra-no-block-gap spectra-no-position' ),
+		),
+	);
+
 	/** A block's opening or closing comment, as WordPress's own parser reads it. */
 	const DELIMITER = '/<!--[ \t\f\r\n]+(?P<closer>\/)?wp:(?P<namespace>[a-z][a-z0-9_-]*\/)?(?P<name>[a-z][a-z0-9_-]*)[ \t\f\r\n]+(?P<attrs>{(?:(?:[^}]+|}+(?=})|(?!}[ \t\f\r\n]+\/?-->).)*+)?}[ \t\f\r\n]+)?(?P<void>\/)?-->/s';
 
@@ -123,7 +174,7 @@ final class Lock {
 	 *
 	 * @var string
 	 */
-	private static $version = '1.0.9';
+	private static $version = '1.1.3';
 
 	/**
 	 * True while the lock writes its own flag, so its own guard lets it through.
@@ -346,6 +397,141 @@ final class Lock {
 	}
 
 	/**
+	 * The lists, each with the blocks that are its items.
+	 *
+	 * The `blueworx_page_lock_list_blocks` filter takes list names, or list =>
+	 * items; the `blueworx_page_lock_list_items` filter adds items by list.
+	 *
+	 * @return array<string, string[]>
+	 */
+	private static function lists() {
+		$items = (array) apply_filters( 'blueworx_page_lock_list_items', self::LIST_ITEMS );
+		$out   = array();
+		foreach ( (array) apply_filters( 'blueworx_page_lock_list_blocks', self::LIST_BLOCKS ) as $key => $value ) {
+			$name         = is_int( $key ) ? (string) $value : (string) $key;
+			$own          = is_int( $key ) ? array() : (array) $value;
+			$out[ $name ] = array_merge( $own, isset( $items[ $name ] ) ? (array) $items[ $name ] : array() );
+		}
+		return $out;
+	}
+
+	/**
+	 * Whether a block is a list whose items a client may add and remove.
+	 *
+	 * @param string $name Block name.
+	 * @return bool
+	 */
+	private static function is_list( $name ) {
+		return '' !== $name && array_key_exists( $name, self::lists() );
+	}
+
+	/**
+	 * Whether a block is an item of the list it sits in.
+	 *
+	 * @param string $list Name of the list block.
+	 * @param string $name Name of the block inside it.
+	 * @return bool
+	 */
+	private static function is_item( $list, $name ) {
+		$lists = self::lists();
+		return isset( $lists[ $list ] ) && in_array( $name, $lists[ $list ], true );
+	}
+
+	/**
+	 * Whether a block is a list holding nothing but plain items.
+	 *
+	 * Such a list is only words: its items can come and go, and so it keeps no
+	 * shape to compare. A list with anything else in it, a button or a second
+	 * container in an item, is layout, and is fixed like any other block. A
+	 * list inside a list is fine, as long as it is plain too.
+	 *
+	 * @param array $node Block from read().
+	 * @return bool
+	 */
+	private static function plain( $node ) {
+		if ( ! self::is_list( $node['name'] ) ) {
+			return false;
+		}
+		foreach ( $node['children'] as $child ) {
+			if ( self::is_list( $child['name'] ) ? ! self::plain( $child ) : ! ( self::is_item( $node['name'], $child['name'] ) && self::plain_part( $child ) ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Whether an item of a list, or something inside one, holds only what an item may.
+	 *
+	 * Blocks that can hold others (a container, a list) appear once; words and
+	 * icons may repeat, since a new line of text is a new block.
+	 *
+	 * @param array $node Block from read().
+	 * @return bool
+	 */
+	private static function plain_part( $node ) {
+		foreach ( self::parts_of( $node ) as $i => $part ) {
+			$child = $node['children'][ $i ];
+			if ( ! $part || ( self::is_list( $child['name'] ) ? ! self::plain( $child ) : ! self::plain_part( $child ) ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Which children of a list item, or of a part of one, are parts it may hold.
+	 *
+	 * Each part comes once, but for lines of words, and a part Spectra gives every
+	 * new item counts only while it has the settings it came with. A child that is
+	 * not a part is layout.
+	 *
+	 * @param array $node Block from read(): an item, or a part of one.
+	 * @return bool[] By child's place: whether it is a part.
+	 */
+	private static function parts_of( $node ) {
+		$parts = (array) apply_filters( 'blueworx_page_lock_list_item_parts', self::ITEM_PARTS );
+		$may   = isset( $parts[ $node['name'] ] ) ? (array) $parts[ $node['name'] ] : array();
+		$seen  = array();
+		$out   = array();
+		foreach ( $node['children'] as $i => $child ) {
+			$name      = $child['name'];
+			$out[ $i ] = in_array( $name, $may, true ) && ( ! isset( $seen[ $name ] ) || in_array( $name, self::LINES, true ) ) && self::unstyled( $child );
+			if ( $out[ $i ] ) {
+				$seen[ $name ] = true;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Whether a part has only the settings Spectra gives it in a new item.
+	 *
+	 * @param array $node Block from read().
+	 * @return bool
+	 */
+	private static function unstyled( $node ) {
+		if ( ! isset( self::WRAPPER_SETTINGS[ $node['name'] ] ) || '' === $node['attrs'] ) {
+			return true;
+		}
+		$allowed  = self::WRAPPER_SETTINGS[ $node['name'] ];
+		$settings = json_decode( $node['attrs'], true );
+		if ( ! is_array( $settings ) ) {
+			return false;
+		}
+		foreach ( $settings as $key => $value ) {
+			// An id, which the editor gives every block, and show or hide say nothing about its style.
+			if ( in_array( $key, array( 'metadata', 'spectraId', 'block_id', 'responsiveConditions' ), true ) ) {
+				continue;
+			}
+			if ( ! isset( $allowed[ $key ] ) || ! in_array( self::sorted( $value ), array_map( array( self::class, 'sorted' ), $allowed[ $key ] ), true ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
 	 * The shape of one block's children.
 	 *
 	 * @param array $node Block from read().
@@ -353,6 +539,10 @@ final class Lock {
 	 */
 	private static function outline( $node ) {
 		$out = array();
+		// A list of plain items is words, so it keeps no shape of its own.
+		if ( self::plain( $node ) ) {
+			return $out;
+		}
 		foreach ( $node['children'] as $child ) {
 			$out[] = array( $child['name'], self::outline( $child ) );
 		}
@@ -1948,12 +2138,20 @@ final class Lock {
 	 * @return bool
 	 */
 	private static function moves( $was, $now, $page, $path ) {
+		// A list of plain items is words: items come and go and have no place of their own.
+		if ( self::plain( $now ) ) {
+			return false;
+		}
 		$unknown = array();
+		$listed  = self::is_list( $now['name'] );
 		foreach ( $now['children'] as $i => $child ) {
 			$here = '' === $path ? (string) $i : $path . '.' . $i;
 			$id   = self::id_of( $child );
 			if ( '' === $id || ! self::has_id( $page, $id ) || self::id_of( $was['children'][ $i ] ) === $id ) {
-				$unknown[ $child['name'] ][] = $i;
+				// The items of a list that holds layout are read by what they hold, below, not by their words.
+				if ( ! ( $listed && self::is_item( $now['name'], $child['name'] ) ) ) {
+					$unknown[ $child['name'] ][] = $i;
+				}
 			} elseif ( $id !== $here ) {
 				return true;
 			}
@@ -1966,7 +2164,60 @@ final class Lock {
 				return true;
 			}
 		}
+		// A list that holds layout: a button or card may not trade places with another, even in another item.
+		// One whose id says it is where it was is in place, whatever its words now are.
+		if ( $listed ) {
+			$old = array();
+			$new = array();
+			self::layout_in( $was, $old, $path );
+			self::layout_in( $now, $new, $path );
+			// A wrapper given settings of its own has become a card, or the other way round.
+			if ( array_keys( $old ) !== array_keys( $new ) ) {
+				return true;
+			}
+			$slots = array();
+			foreach ( $new as $here => $node ) {
+				$id = self::id_of( $node );
+				if ( '' !== $id && $id === (string) $here && self::has_id( $page, $id ) && self::id_of( $old[ $here ] ) !== $id ) {
+					continue;
+				}
+				$slots[ $node['name'] ][] = $here;
+			}
+			foreach ( $slots as $same ) {
+				if ( self::trades_places( array( 'children' => $old ), array( 'children' => $new ), $same ) ) {
+					return true;
+				}
+			}
+		}
 		return false;
+	}
+
+	/**
+	 * Every block of layout inside a list, at any depth, by its id: not its items
+	 * or the parts they bring with them, and not a list of plain items.
+	 *
+	 * @param array   $node Block from read().
+	 * @param array[] $out  Filled with id => block.
+	 * @param string  $path Id of the block.
+	 * @param bool    $part Whether the block is an item of a list or a part of one.
+	 * @return void
+	 */
+	private static function layout_in( $node, &$out, $path, $part = false ) {
+		$parts = $part ? self::parts_of( $node ) : array();
+		foreach ( $node['children'] as $i => $child ) {
+			$here = '' === $path ? (string) $i : $path . '.' . $i;
+			if ( self::is_list( $child['name'] ) ) {
+				if ( ! self::plain( $child ) ) {
+					self::layout_in( $child, $out, $here );
+				}
+				continue;
+			}
+			$inside = self::is_list( $node['name'] ) ? self::is_item( $node['name'], $child['name'] ) : ! empty( $parts[ $i ] );
+			if ( ! $inside ) {
+				$out[ $here ] = $child;
+			}
+			self::layout_in( $child, $out, $here, $inside );
+		}
 	}
 
 	/**
@@ -1976,17 +2227,33 @@ final class Lock {
 	 * places left once the dead ends are gone form a loop, which is a move. A
 	 * section copied over another, or rewritten, always leaves a dead end.
 	 *
+	 * Looked at twice: with the entries of plain lists, for sections that differ
+	 * only there, and without, for sections moved while an entry was edited.
+	 *
 	 * @param array $was   Block as saved.
 	 * @param array $now   Block being saved, of the same shape.
 	 * @param int[] $slots Places of the children to compare.
 	 * @return bool
 	 */
 	private static function trades_places( $was, $now, $slots ) {
+		return self::loops( $was, $now, $slots, true ) || self::loops( $was, $now, $slots, false );
+	}
+
+	/**
+	 * Whether the changed places among these children form a loop.
+	 *
+	 * @param array $was     Block as saved.
+	 * @param array $now     Block being saved, of the same shape.
+	 * @param int[] $slots   Places of the children to compare.
+	 * @param bool  $entries Whether the entries of plain lists count.
+	 * @return bool
+	 */
+	private static function loops( $was, $now, $slots, $entries ) {
 		$old = array();
 		$new = array();
 		foreach ( $slots as $i ) {
-			$before = self::fingerprint( $was['children'][ $i ] );
-			$after  = self::fingerprint( $now['children'][ $i ] );
+			$before = self::fingerprint( $was['children'][ $i ], $entries );
+			$after  = self::fingerprint( $now['children'][ $i ], $entries );
 			if ( $before !== $after ) {
 				$old[ $i ] = $before;
 				$new[ $i ] = $after;
@@ -2006,17 +2273,23 @@ final class Lock {
 	/**
 	 * Everything in a block but its id, so two copies of it compare equal.
 	 *
-	 * @param array $node Block from read().
+	 * @param array $node    Block from read().
+	 * @param bool  $entries Whether to count the entries of plain lists.
 	 * @return string
 	 */
-	private static function fingerprint( $node ) {
+	private static function fingerprint( $node, $entries = true ) {
+		$skip  = ! $entries && self::plain( $node );
+		$parts = array();
+		foreach ( $skip ? array() : $node['children'] as $child ) {
+			$parts[] = self::fingerprint( $child, $entries );
+		}
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- compared here and thrown away.
 		return serialize(
 			array(
 				$node['name'],
 				self::sorted( (array) json_decode( self::unmark( $node['attrs'] ), true ) ),
-				array_map( 'trim', $node['html'] ),
-				array_map( array( self::class, 'fingerprint' ), $node['children'] ),
+				$skip ? array() : array_map( 'trim', $node['html'] ),
+				$parts,
 			)
 		);
 	}
@@ -2075,7 +2348,8 @@ final class Lock {
 	 * @return string
 	 */
 	public static function with_ids( $content ) {
-		return self::each_block( $content, array( self::class, 'mark' ) );
+		// The items of a plain list come and go, so they are given no id; any an older copy gave are still taken off.
+		return self::each_block( $content, array( self::class, 'mark' ), false );
 	}
 
 	/**
@@ -2093,11 +2367,12 @@ final class Lock {
 	 *
 	 * @param string   $content Post content.
 	 * @param callable $change  Given the settings as written and the block's id.
+	 * @param bool     $inside_lists Whether to change the blocks inside lists too.
 	 * @return string
 	 */
-	private static function each_block( $content, $change ) {
+	private static function each_block( $content, $change, $inside_lists = true ) {
 		$ids = array();
-		self::list_ids( self::read( $content ), '', $ids );
+		self::list_ids( self::read( $content ), '', $ids, $inside_lists );
 		// Last first, so the places of those before it stay right.
 		foreach ( array_reverse( $ids, true ) as $id => $node ) {
 			$attrs = call_user_func( $change, $node['attrs'], (string) $id );
@@ -2123,13 +2398,17 @@ final class Lock {
 	 * @param array  $node Block from read().
 	 * @param string $path Id of the block, '' for the page.
 	 * @param array  $ids  Filled with id => block.
+	 * @param bool   $inside_lists Whether to list the blocks inside lists too.
 	 * @return void
 	 */
-	private static function list_ids( $node, $path, &$ids ) {
+	private static function list_ids( $node, $path, &$ids, $inside_lists = true ) {
+		if ( ! $inside_lists && self::plain( $node ) ) {
+			return;
+		}
 		foreach ( $node['children'] as $i => $child ) {
 			$id         = '' === $path ? (string) $i : $path . '.' . $i;
 			$ids[ $id ] = $child;
-			self::list_ids( $child, $id, $ids );
+			self::list_ids( $child, $id, $ids, $inside_lists );
 		}
 	}
 
@@ -2518,31 +2797,32 @@ final class Lock {
 	}
 
 	/**
-	 * The namespaces a site's own section blocks use.
+	 * The blocks a client is offered on a locked page: the approved list.
 	 *
-	 * Every namespace but WordPress's own, unless the site names its own.
+	 * Standard WordPress blocks (not the ones that run raw code), Spectra,
+	 * SureForms, and the site's own blocks. The site's own namespaces are
+	 * `bwx` and `blueworx` unless the site names them with the
+	 * `blueworx_page_lock_section_namespaces` filter.
 	 *
 	 * @param string[] $names Every registered block name.
 	 * @return string[]
 	 */
 	public static function section_blocks( $names ) {
-		$namespaces = apply_filters( 'blueworx_page_lock_section_namespaces', null );
+		$own        = apply_filters( 'blueworx_page_lock_section_namespaces', self::OWN_NAMESPACES );
+		$namespaces = array_merge( self::APPROVED_NAMESPACES, (array) $own );
 		$out        = array();
 		foreach ( (array) $names as $name ) {
-			$namespace = strstr( (string) $name, '/', true );
-			if ( false === $namespace ) {
-				continue;
-			}
-			$wanted = null === $namespaces ? 'core' !== $namespace : in_array( $namespace, (array) $namespaces, true );
-			if ( $wanted ) {
-				$out[] = (string) $name;
+			$name      = (string) $name;
+			$namespace = strstr( $name, '/', true );
+			if ( false !== $namespace && in_array( $namespace, $namespaces, true ) && ! in_array( $name, self::REFUSED_BLOCKS, true ) ) {
+				$out[] = $name;
 			}
 		}
 		return $out;
 	}
 
 	/**
-	 * Offers only the site's section blocks on a locked page.
+	 * Offers only the approved blocks on a locked page.
 	 *
 	 * @param bool|string[] $allowed Allowed block names, or true for all.
 	 * @param object        $context Editor context.
@@ -2553,11 +2833,11 @@ final class Lock {
 			return $allowed;
 		}
 		$names    = array_keys( \WP_Block_Type_Registry::get_instance()->get_all_registered() );
-		$sections = self::section_blocks( $names );
+		$approved = self::section_blocks( $names );
 		if ( is_array( $allowed ) ) {
-			$sections = array_values( array_intersect( $sections, $allowed ) );
+			$approved = array_values( array_intersect( $approved, $allowed ) );
 		}
-		return $sections;
+		return $approved;
 	}
 
 	/**
