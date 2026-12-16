@@ -17,12 +17,18 @@
  * A page with no blocks yet has no shape to keep, so its first layout can be
  * saved once. After that the shape is fixed.
  *
+ * Spectra blocks are also kept as built. Someone who may not change the page
+ * can change a Spectra block's words, links, images and what is shown or hidden,
+ * but any other setting (colours, spacing, fonts, layout) has to come back as it
+ * went out. A setting is style unless it is on the list of content settings, so
+ * a setting nobody thought of is kept as built rather than let through.
+ *
  * In the block editor, someone who may not change a locked page also gets:
  * only the approved blocks (standard WordPress blocks, Spectra, SureForms and
- * the site's own), no code editor, no add-block button
- * once the page has a layout, and the page structure panel open. That is a
- * courtesy so they are not offered controls that would fail; the server check
- * is the guarantee.
+ * the site's own), no code editor, no add-block button once the page has a
+ * layout, the page structure panel open, and no style controls on a Spectra
+ * block. That is a courtesy so they are not offered controls that would fail;
+ * the server check is the guarantee.
  *
  * @package BlueworxPageLock
  */
@@ -159,6 +165,120 @@ final class Lock {
 		),
 	);
 
+	/**
+	 * The settings of a Spectra block that are not style: its words, links,
+	 * images, accessibility text, what is shown or hidden, and what the editor
+	 * notes while someone works. Everything else on a Spectra block is style.
+	 * Sites add their own through the blueworx_page_lock_content_attributes filter.
+	 */
+	const CONTENT = array(
+		// Words.
+		'text',
+		'content',
+		'title',
+		'description',
+		'label',
+		'caption',
+		'heading',
+		'prefix',
+		'suffix',
+		'number',
+		'startNumber',
+		'endNumber',
+		'totalNumber',
+		'address',
+		'placeholder',
+		'dayLabel',
+		'daysLabel',
+		'hourLabel',
+		'hoursLabel',
+		'minuteLabel',
+		'minutesLabel',
+		'secondLabel',
+		'secondsLabel',
+		'paginationPrevLabel',
+		'paginationNextLabel',
+		'paginationButtonText',
+		'paginationLoadingText',
+		// Links.
+		'link',
+		'linkURL',
+		'linkRel',
+		'linkTarget',
+		'url',
+		'target',
+		'rel',
+		// Images and the words that describe them.
+		'alt',
+		'id',
+		'mediaId',
+		'accessibilityLabel',
+		'ariaLabel',
+		'hoverIconAriaLabel',
+		// Show and hide.
+		'show',
+		'responsiveConditions',
+		'UAGHideDesktop',
+		'UAGHideTab',
+		'UAGHideMob',
+		'UAGResponsiveConditions',
+		'metadata',
+		// What the editor notes while someone works, and a block's own name for itself.
+		'isPreview',
+		'isActiveInEditor',
+		'isVisible',
+		'isOpen',
+		'currentTab',
+		'activeAccordion',
+		'variationSelected',
+		'classMigrate',
+	);
+
+	/**
+	 * A block's own id, which Spectra's styles are matched to. Its editor fills one
+	 * in when it opens a block saved without, so a page written by a tool is not
+	 * refused the first time a client saves it; an id the block already has cannot
+	 * be replaced, or the styles written for it would no longer match.
+	 */
+	const FILLED_IN = array( 'block_id', 'spectraId' );
+
+	/**
+	 * What Spectra's editor sets by itself on a top-level container that was saved
+	 * without it. Only that exact value, only there, only where the block had none.
+	 */
+	const EDITOR_ADDS = array(
+		'spectra/container' => array(
+			'align'             => 'full',
+			'isBlockRootParent' => true,
+		),
+	);
+
+	/**
+	 * Where an item sits in its list, which Spectra's editor writes into the item and its icon by itself and
+	 * rewrites for every item after one that comes or goes. It is a count, not a style.
+	 */
+	const PLACE_NOTES = array(
+		'spectra/list-child-item' => array( 'index' ),
+		'spectra/list-child-icon' => array( 'itemIndex', 'isNested' ),
+	);
+
+	/** Whether a text block is straight on the page, which Spectra's editor fills in when it opens one saved without. */
+	const ROOT_FLAG = 'isRootBlock';
+
+	/** What a block in a list may carry when Spectra has just made it. The wrapper's are in WRAPPER_SETTINGS. */
+	const NEW_IN_LIST = array(
+		'spectra/list'            => array( 'listType' => array( 'unordered' ) ),
+		'spectra/list-child-item' => array( 'level' => array( 0 ) ),
+		'spectra/list-child-icon' => array( 'level' => array( 0 ) ),
+		'spectra/content'         => array( 'tagName' => array( 'span', 'p' ) ),
+	);
+
+	/** Elements in a block's markup that are style whatever they carry: a style element, a script, a stylesheet and a font. */
+	const STYLE_TAGS = 'style|script|link|font';
+
+	/** Hides a Spectra block's settings sidebar while one is selected: the page lock's JavaScript sets the class. */
+	const HIDE_STYLES = 'body.blueworx-page-lock-hide-styles .block-editor-block-inspector>:not(.block-editor-block-card){display:none!important}';
+
 	/** A block's opening or closing comment, as WordPress's own parser reads it. */
 	const DELIMITER = '/<!--[ \t\f\r\n]+(?P<closer>\/)?wp:(?P<namespace>[a-z][a-z0-9_-]*\/)?(?P<name>[a-z][a-z0-9_-]*)[ \t\f\r\n]+(?P<attrs>{(?:(?:[^}]+|}+(?=})|(?!}[ \t\f\r\n]+\/?-->).)*+)?}[ \t\f\r\n]+)?(?P<void>\/)?-->/s';
 
@@ -174,7 +294,7 @@ final class Lock {
 	 *
 	 * @var string
 	 */
-	private static $version = '1.1.3';
+	private static $version = '1.2.0';
 
 	/**
 	 * True while the lock writes its own flag, so its own guard lets it through.
@@ -196,6 +316,13 @@ final class Lock {
 	 * @var int
 	 */
 	private static $dropped = 0;
+
+	/**
+	 * Why that save was put back: the message to give.
+	 *
+	 * @var string
+	 */
+	private static $dropped_why = '';
 
 	/**
 	 * Adds every hook.
@@ -559,9 +686,746 @@ final class Lock {
 	 * @return bool
 	 */
 	public static function refuses( $before, $after ) {
+		return '' !== self::reason( $before, $after );
+	}
+
+	/**
+	 * Why a save from $before to $after must be refused: the message to give, or ''.
+	 *
+	 * Sections that moved, came or went come first; a Spectra block's style is
+	 * only looked at when the sections are all where they were.
+	 *
+	 * @param string $before Content as saved.
+	 * @param string $after  Content being saved.
+	 * @return string
+	 */
+	private static function reason( $before, $after ) {
 		$was = self::read( $before );
 		$now = self::read( $after );
-		return self::relays( $was, $now ) || ( $was['children'] && self::moves( $was, $now, $was, '' ) );
+		if ( self::relays( $was, $now ) || ( $was['children'] && self::moves( $was, $now, $was, '' ) ) ) {
+			return self::message();
+		}
+		return self::restyles( $was, $now ) ? self::style_message() : '';
+	}
+
+	/**
+	 * The namespaces of the blocks whose style a locked page keeps as built.
+	 *
+	 * @return string[]
+	 */
+	public static function style_namespaces() {
+		return array_values( (array) apply_filters( 'blueworx_page_lock_style_namespaces', array( 'spectra', 'uagb', 'spectra-pro' ) ) );
+	}
+
+	/**
+	 * The settings of those blocks that may change: words, links, images and show or hide.
+	 *
+	 * @return string[]
+	 */
+	public static function content_attributes() {
+		return array_values( (array) apply_filters( 'blueworx_page_lock_content_attributes', self::CONTENT ) );
+	}
+
+	/**
+	 * Whether a Spectra block's style, or any block inside one, is not as it was saved.
+	 *
+	 * Blocks are matched by where they sit, which is the same on both sides once
+	 * the sections have been checked. A page with no blocks yet has no style to keep.
+	 *
+	 * @param array $was Page as saved.
+	 * @param array $now Page being saved.
+	 * @return bool
+	 */
+	private static function restyles( $was, $now ) {
+		if ( ! $was['children'] ) {
+			return false;
+		}
+		// Spectra's styles are matched to a block's id, so a second block may only have an id if it looks the same:
+		// the editor's Duplicate leaves a copied list item with the ids of the first.
+		$content = self::content_attributes();
+		$had     = array_count_values( self::own_ids( self::inside( $was ) ) );
+		$looks   = array();
+		foreach ( self::inside( $now ) as $node ) {
+			foreach ( self::own_ids( array( $node ) ) as $id ) {
+				$looks[ $id ][] = array( $node['name'], self::look_in_list( $node, $content ) );
+			}
+		}
+		foreach ( $looks as $id => $blocks ) {
+			if ( count( $blocks ) > max( 1, isset( $had[ $id ] ) ? $had[ $id ] : 0 ) && array_keys( $blocks, $blocks[0], true ) !== array_keys( $blocks ) ) {
+				return true;
+			}
+		}
+		return self::restyled( $was, $now, self::style_namespaces(), $content, true );
+	}
+
+	/**
+	 * Whether the style of any block under a block has changed.
+	 *
+	 * @param array    $was        Block as saved.
+	 * @param array    $now        Block being saved.
+	 * @param string[] $namespaces Namespaces whose style is kept.
+	 * @param string[] $content    Settings that may change.
+	 * @param bool     $top        Whether the blocks are straight on the page.
+	 * @return bool
+	 */
+	private static function restyled( $was, $now, $namespaces, $content, $top = false ) {
+		foreach ( $now['children'] as $i => $child ) {
+			if ( ! isset( $was['children'][ $i ] ) ) {
+				continue;
+			}
+			$old = $was['children'][ $i ];
+			if ( $old['name'] === $child['name'] && in_array( strstr( $child['name'], '/', true ), $namespaces, true ) ) {
+				$may    = self::may_change( $child['name'], $content );
+				$before = self::styles_of( $old['attrs'], $may );
+				$after  = self::styles_of( $child['attrs'], $may );
+				if ( is_array( $before ) && is_array( $after ) ) {
+					$fills = self::FILLED_IN;
+					$adds  = array();
+					if ( $top && isset( self::EDITOR_ADDS[ $child['name'] ] ) ) {
+						$adds = self::EDITOR_ADDS[ $child['name'] ];
+					}
+					foreach ( $after as $key => $value ) {
+						if ( array_key_exists( $key, $before ) ) {
+							continue;
+						}
+						if ( ( in_array( $key, $fills, true ) && is_string( $value ) && '' !== $value ) || ( array_key_exists( $key, $adds ) && $adds[ $key ] === $value ) || ( self::ROOT_FLAG === $key && $top === $value ) ) {
+							unset( $after[ $key ] );
+						}
+					}
+				}
+				// The markup a block saved carries its style too, so its classes and inline styles have to be the same.
+				if ( $before !== $after || self::looks_of( $old['html'] ) !== self::looks_of( $child['html'] ) ) {
+					return true;
+				}
+				if ( self::recolours_words( $old['attrs'], $child['attrs'], $content ) ) {
+					return true;
+				}
+				// Words can go, and a coloured word with them, but no colour can be put on others.
+				$had = array_count_values( self::text_styles( $old['attrs'], $content ) );
+				foreach ( array_count_values( self::text_styles( $child['attrs'], $content ) ) as $style => $count ) {
+					if ( $count > ( isset( $had[ $style ] ) ? $had[ $style ] : 0 ) ) {
+						return true;
+					}
+				}
+			}
+			// The items of a list of plain items come and go, so they are not matched by where they sit.
+			$changed = self::plain( $old ) && self::plain( $child )
+				? self::restyles_items( $old, $child, $namespaces, $content )
+				: self::restyled( $old, $child, $namespaces, $content );
+			if ( $changed ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Whether the items of a list of plain items bring in a style the list did not have.
+	 *
+	 * A client may add, remove and reorder these items, so each block in the list
+	 * has to look like a block of its kind that was already in it, or the way
+	 * Spectra makes a new one. Giving an item the look of another is let through,
+	 * since taking it off and adding a copy of the other comes to the same.
+	 *
+	 * @param array    $was        List as saved.
+	 * @param array    $now        List being saved.
+	 * @param string[] $namespaces Namespaces whose style is kept.
+	 * @param string[] $content    Settings that may change.
+	 * @return bool
+	 */
+	private static function restyles_items( $was, $now, $namespaces, $content ) {
+		$words = array();
+		$known = array( $was['name'] => array( self::look_in_list( $was, $content ) ) );
+		foreach ( self::inside( $was ) as $node ) {
+			$known[ $node['name'] ][] = self::look_in_list( $node, $content );
+			$words                    = array_merge( $words, self::text_styles( $node['attrs'], $content ) );
+		}
+		return self::brings_style( $now, $known, $words, $namespaces, $content );
+	}
+
+	/**
+	 * Whether anything in a list looks like nothing that was in it, nor like a new block.
+	 *
+	 * @param array    $list       List being saved, or an item or part of one.
+	 * @param array[]  $known      Looks the list had, by block name.
+	 * @param string[] $words      Styles its words had.
+	 * @param string[] $namespaces Namespaces whose style is kept.
+	 * @param string[] $content    Settings that may change.
+	 * @param array    $nearest    The list the block sits in, when it is not a list itself.
+	 * @return bool
+	 */
+	private static function brings_style( $list, $known, $words, $namespaces, $content, $nearest = array() ) {
+		$nearest = self::is_list( $list['name'] ) ? $list : $nearest;
+		foreach ( $list['children'] as $node ) {
+			if ( in_array( strstr( $node['name'], '/', true ), $namespaces, true ) ) {
+				$look = self::look_in_list( $node, $content );
+				$seen = isset( $known[ $node['name'] ] ) && in_array( $look, $known[ $node['name'] ], true );
+				if ( ( ! $seen && ! self::looks_new( $node, $look, $nearest ) ) || array_diff( self::text_styles( $node['attrs'], $content ), $words ) ) {
+					return true;
+				}
+			}
+			if ( self::brings_style( $node, $known, $words, $namespaces, $content, $nearest ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Whether a text setting has the same words as before, but other words of it styled.
+	 *
+	 * @param string   $was     Settings as saved.
+	 * @param string   $now     Settings being saved.
+	 * @param string[] $content Settings that may change.
+	 * @return bool
+	 */
+	private static function recolours_words( $was, $now, $content ) {
+		$was = (array) json_decode( $was, true );
+		$now = (array) json_decode( $now, true );
+		foreach ( $content as $key ) {
+			if ( ! isset( $was[ $key ], $now[ $key ] ) || ! is_string( $was[ $key ] ) || ! is_string( $now[ $key ] ) || $was[ $key ] === $now[ $key ] ) {
+				continue;
+			}
+			$before = self::styled_letters( $was[ $key ] );
+			$after  = self::styled_letters( $now[ $key ] );
+			if ( $before[0] === $after[0] && $before[1] !== $after[1] ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * The words of some text, and the styles on each letter of them.
+	 *
+	 * @param string $html Text with its formatting.
+	 * @return array{0: string, 1: string[]}
+	 */
+	private static function styled_letters( $html ) {
+		$words   = '';
+		$letters = array();
+		$open    = array();
+		foreach ( preg_split( '/(<[^>]*>)/', $html, -1, PREG_SPLIT_DELIM_CAPTURE ) as $piece ) {
+			$tokens = self::html_tokens( $piece );
+			if ( ! $tokens ) {
+				$on = implode( ' ', array_filter( array_column( $open, 1 ), 'strlen' ) );
+				foreach ( str_split( $piece ) as $letter ) {
+					if ( '' !== trim( $letter ) ) {
+						$words    .= $letter;
+						$letters[] = $on;
+					}
+				}
+				continue;
+			}
+			$name = $tokens[0]['name'];
+			if ( ! $tokens[0]['end'] ) {
+				if ( ! in_array( $name, explode( '|', self::VOID_ALL ), true ) ) {
+					$style  = array_filter( array_intersect_key( $tokens[0]['attrs'], array( 'class' => 1, 'style' => 1 ) ), 'strlen' );
+					ksort( $style );
+					$open[] = array( $name, $style ? $name . json_encode( $style ) : '' );
+				}
+				continue;
+			}
+			for ( $at = count( $open ) - 1; $at >= 0; $at-- ) {
+				if ( $open[ $at ][0] === $name ) {
+					array_splice( $open, $at, 1 );
+					break;
+				}
+			}
+		}
+		return array( $words, $letters );
+	}
+
+	/**
+	 * The styles put on words inside a block's text settings: a colour, a font, a class.
+	 *
+	 * Spectra keeps its words in a setting, with their formatting. Bold, italics
+	 * and links carry no style and are not listed.
+	 *
+	 * @param string   $attrs   Settings, as written, or ''.
+	 * @param string[] $content Settings that may change.
+	 * @return string[]
+	 */
+	private static function text_styles( $attrs, $content ) {
+		$out  = array();
+		$text = array_intersect_key( (array) json_decode( $attrs, true ), array_flip( $content ) );
+		unset( $text['metadata'] );
+		foreach ( $text as $value ) {
+			if ( ! is_string( $value ) || false === strpos( $value, '<' ) ) {
+				continue;
+			}
+			foreach ( self::html_tokens( $value ) as $token ) {
+				$whole = isset( self::words( self::STYLE_TAGS . '|svg|math' )[ $token['name'] ] );
+				$style = $whole ? $token['attrs'] : array_intersect_key( $token['attrs'], array( 'class' => 1, 'style' => 1 ) );
+				if ( ! $token['end'] && ( $whole || array_filter( $style, 'strlen' ) ) ) {
+					ksort( $style );
+					$out[] = $token['name'] . ' ' . json_encode( $style ) . ( isset( $token['text'] ) ? $token['text'] : '' );
+				}
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Every block inside a block, at any depth.
+	 *
+	 * @param array $node Block from read().
+	 * @return array[]
+	 */
+	private static function inside( $node ) {
+		$out = array();
+		foreach ( $node['children'] as $child ) {
+			$out[] = $child;
+			$out   = array_merge( $out, self::inside( $child ) );
+		}
+		return $out;
+	}
+
+	/**
+	 * The ids Spectra gave some blocks.
+	 *
+	 * @param array[] $nodes Blocks from read().
+	 * @return string[]
+	 */
+	private static function own_ids( $nodes ) {
+		$out = array();
+		foreach ( $nodes as $node ) {
+			$settings = (array) json_decode( $node['attrs'], true );
+			foreach ( self::FILLED_IN as $key ) {
+				if ( isset( $settings[ $key ] ) && is_string( $settings[ $key ] ) && '' !== $settings[ $key ] ) {
+					$out[] = $settings[ $key ];
+				}
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * How a block in a list looks: its style settings and the styles in its markup, but for its own id.
+	 *
+	 * @param array    $node    Block from read().
+	 * @param string[] $content Settings that may change.
+	 * @return array
+	 */
+	private static function look_in_list( $node, $content ) {
+		$html = $node['html'];
+		foreach ( self::own_ids( array( $node ) ) as $id ) {
+			// The older Spectra blocks write their id into their class.
+			$html = preg_replace( '/(?<![\w-])uagb-block-' . preg_quote( $id, '/' ) . '(?![\w-])/', 'uagb-block-own', $html );
+		}
+		$styles = self::styles_of( $node['attrs'], array_merge( self::may_change( $node['name'], $content ), self::FILLED_IN ) );
+		// Nothing in a list is straight on the page, so the flag only says what is already so.
+		if ( is_array( $styles ) && isset( $styles[ self::ROOT_FLAG ] ) && false === $styles[ self::ROOT_FLAG ] ) {
+			unset( $styles[ self::ROOT_FLAG ] );
+		}
+		return array( $styles, self::looks_of( $html ) );
+	}
+
+	/**
+	 * Whether a block in a list is as Spectra makes a new one, with no style of its own.
+	 *
+	 * @param array $node Block from read().
+	 * @param array $look From look_in_list().
+	 * @param array $list The list it sits in, as saved now. A new icon takes its turn and direction from it.
+	 * @return bool
+	 */
+	private static function looks_new( $node, $look, $list ) {
+		if ( $look[1] || ! is_array( $look[0] ) ) {
+			return false;
+		}
+		if ( isset( self::WRAPPER_SETTINGS[ $node['name'] ] ) ) {
+			return self::unstyled( $node );
+		}
+		$may = isset( self::NEW_IN_LIST[ $node['name'] ] ) ? self::NEW_IN_LIST[ $node['name'] ] : array();
+		if ( 'spectra/list-child-icon' === $node['name'] ) {
+			$settings          = (array) json_decode( $list['attrs'], true );
+			$may['flipForRTL'] = array( isset( $settings['flipForRTL'] ) ? $settings['flipForRTL'] : false );
+			if ( isset( $settings['rotation'] ) ) {
+				$may['rotation'] = array( $settings['rotation'] );
+			}
+		}
+		foreach ( $look[0] as $key => $value ) {
+			if ( ! isset( $may[ $key ] ) || ! in_array( $value, $may[ $key ], true ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * The settings of a block that may change: its content, and what Spectra's editor counts by itself.
+	 *
+	 * @param string   $name    Block name.
+	 * @param string[] $content Settings that may change on any block.
+	 * @return string[]
+	 */
+	private static function may_change( $name, $content ) {
+		return isset( self::PLACE_NOTES[ $name ] ) ? array_merge( $content, self::PLACE_NOTES[ $name ] ) : $content;
+	}
+
+	/**
+	 * The tags in some markup, read the way a browser reads them.
+	 *
+	 * Comments, and the text of elements that hold only text (a script, a style, a
+	 * textarea), are not markup and are passed over. An attribute's value ends where
+	 * its quote ends, so text inside one value is never another attribute, and the
+	 * first of an attribute written twice is the one that counts. A slash before the
+	 * closing bracket is noted, but changes nothing for a browser, which ignores it
+	 * on any element that is not void.
+	 *
+	 * @param string $html Markup.
+	 * @return array<int, array{end: bool, name: string, attrs: array<string,string>, slash: bool}>
+	 */
+	private static function html_tokens( $html ) {
+		$out   = array();
+		$at    = 0;
+		$len   = strlen( $html );
+		$space = "[ \t\n\f\r]";
+		$raw   = array( 'script', 'style', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript', 'plaintext' );
+
+		while ( $at < $len ) {
+			$lt = strpos( $html, '<', $at );
+			if ( false === $lt ) {
+				break;
+			}
+			$next = isset( $html[ $lt + 1 ] ) ? $html[ $lt + 1 ] : '';
+
+			if ( '!' === $next && '--' === substr( $html, $lt + 2, 2 ) ) {
+				if ( '>' === substr( $html, $lt + 4, 1 ) ) {
+					$at = $lt + 5;
+				} elseif ( '->' === substr( $html, $lt + 4, 2 ) ) {
+					$at = $lt + 6;
+				} else {
+					preg_match( '/--!?>/', $html, $end, PREG_OFFSET_CAPTURE, $lt + 4 );
+					$at = $end ? $end[0][1] + strlen( $end[0][0] ) : $len;
+				}
+				continue;
+			}
+			if ( '!' === $next || '?' === $next || ( '/' === $next && ! preg_match( '/\G<\/[a-zA-Z]/', $html, $none, 0, $lt ) ) ) {
+				// Not a tag: a browser reads these as a comment up to the next bracket, or nothing at all for "</>".
+				$close = strpos( $html, '>', $lt + 2 );
+				$at    = false === $close ? $len : $close + 1;
+				continue;
+			}
+			if ( ! preg_match( '/\G<(\/?)([a-zA-Z][^ \t\n\f\r\/>]*)/', $html, $m, 0, $lt ) ) {
+				$at = $lt + 1;
+				continue;
+			}
+
+			$pos   = $lt + strlen( $m[0] );
+			$attrs = array();
+			$slash = false;
+			$done  = false;
+			while ( $pos < $len ) {
+				preg_match( '/\G(?:' . $space . '|\/)*/', $html, $skip, 0, $pos );
+				$pos  += strlen( $skip[0] );
+				$slash = false !== strpos( $skip[0], '/' );
+				if ( $pos >= $len ) {
+					break;
+				}
+				if ( '>' === $html[ $pos ] ) {
+					$pos++;
+					$done = true;
+					break;
+				}
+				preg_match( '/\G[^ \t\n\f\r\/>][^ \t\n\f\r\/>=]*/', $html, $name, 0, $pos );
+				$pos  += strlen( $name[0] );
+				$slash = false;
+				$value = '';
+				preg_match( '/\G' . $space . '*/', $html, $skip, 0, $pos );
+				if ( '=' === substr( $html, $pos + strlen( $skip[0] ), 1 ) ) {
+					$pos += strlen( $skip[0] ) + 1;
+					preg_match( '/\G' . $space . '*/', $html, $skip, 0, $pos );
+					$pos  += strlen( $skip[0] );
+					$quote = isset( $html[ $pos ] ) ? $html[ $pos ] : '';
+					if ( '"' === $quote || "'" === $quote ) {
+						$close = strpos( $html, $quote, $pos + 1 );
+						if ( false === $close ) {
+							$pos = $len;
+							break;
+						}
+						$value = substr( $html, $pos + 1, $close - $pos - 1 );
+						$pos   = $close + 1;
+					} else {
+						preg_match( '/\G[^ \t\n\f\r>]*/', $html, $bare, 0, $pos );
+						$value = $bare[0];
+						$pos  += strlen( $bare[0] );
+					}
+				}
+				$key = strtolower( $name[0] );
+				if ( ! isset( $attrs[ $key ] ) ) {
+					$attrs[ $key ] = $value;
+				}
+			}
+			$at = $pos;
+			if ( ! $done ) {
+				// A tag the markup ends inside is dropped by a browser.
+				break;
+			}
+
+			$tag = strtolower( $m[2] );
+			if ( '' === $m[1] ) {
+				$out[] = array(
+					'end'   => false,
+					'name'  => $tag,
+					'attrs' => $attrs,
+					'slash' => $slash,
+				);
+				if ( in_array( $tag, $raw, true ) ) {
+					// What follows is text, up to this element's end tag. It is kept, for a style or script whose text is the style.
+					$from = $at;
+					if ( 'plaintext' !== $tag && preg_match( '/<\/' . preg_quote( $tag, '/' ) . '(?=[ \t\n\f\r\/>])/i', $html, $end, PREG_OFFSET_CAPTURE, $at ) ) {
+						$at = $end[0][1];
+					} else {
+						$at = $len;
+					}
+					$out[ count( $out ) - 1 ]['text'] = substr( $html, $from, $at - $from );
+				}
+			} else {
+				$out[] = array(
+					'end'   => true,
+					'name'  => $tag,
+					'attrs' => array(),
+					'slash' => false,
+				);
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Whether a browser would build these tags into exactly the elements they are written as.
+	 *
+	 * Every end tag has to close the element opened last, and every element has to
+	 * be closed. A tag a browser would close something for by itself (a paragraph
+	 * before a block, a list item before the next, a link inside a link), move out of
+	 * a table or a select, or take for the page's own (a body tag) makes the markup
+	 * untidy. The block editor always writes tidy markup.
+	 *
+	 * @param array $tokens From html_tokens().
+	 * @return bool
+	 */
+	private static function tidy( $tokens ) {
+		$void  = self::words( self::VOID_ALL );
+		$stack = array();
+		foreach ( $tokens as $token ) {
+			$name = $token['name'];
+			if ( $token['end'] ) {
+				if ( ! $stack || end( $stack ) !== $name ) {
+					return false;
+				}
+				array_pop( $stack );
+				continue;
+			}
+			$top = $stack ? end( $stack ) : '';
+			if ( isset( self::words( self::IGNORED_START . '|image|isindex|plaintext|template|select' )[ $name ] ) ) {
+				return false;
+			}
+			// A start tag that closes a paragraph still open.
+			if ( in_array( 'p', $stack, true ) && isset( self::words( self::CLOSES_P . '|li|dd|dt' )[ $name ] ) ) {
+				return false;
+			}
+			// A list item still open in the same list, or a definition in the same dl.
+			$same = array(
+				'li' => array( 'li', 'ul|ol|menu' ),
+				'dd' => array( 'dd|dt', 'dl' ),
+				'dt' => array( 'dd|dt', 'dl' ),
+			);
+			if ( isset( $same[ $name ] ) ) {
+				for ( $i = count( $stack ) - 1; $i >= 0 && ! isset( self::words( $same[ $name ][1] )[ $stack[ $i ] ] ); $i-- ) {
+					if ( isset( self::words( $same[ $name ][0] )[ $stack[ $i ] ] ) ) {
+						return false;
+					}
+				}
+			}
+			// A heading straight inside a heading, an option inside an option, ruby text inside ruby text.
+			$closes = array(
+				'h1|h2|h3|h4|h5|h6' => 'h1|h2|h3|h4|h5|h6',
+				'option|optgroup'   => 'option',
+				'rb|rp|rt|rtc'      => 'rb|rp|rt|rtc',
+			);
+			foreach ( $closes as $starts => $open ) {
+				if ( isset( self::words( $starts )[ $name ] ) && isset( self::words( $open )[ $top ] ) ) {
+					return false;
+				}
+			}
+			if ( isset( self::words( 'a|button|form|nobr' )[ $name ] ) && in_array( $name, $stack, true ) ) {
+				return false;
+			}
+			// Inside a table only its own parts may start, and its parts only inside a table: anything else a browser moves.
+			$parts = array(
+				'table'    => 'caption|colgroup|col|tbody|thead|tfoot|tr|td|th|script|style',
+				'tbody'    => 'tr|td|th|script|style',
+				'thead'    => 'tr|td|th|script|style',
+				'tfoot'    => 'tr|td|th|script|style',
+				'tr'       => 'td|th|script|style',
+				'colgroup' => 'col',
+			);
+			if ( isset( $parts[ $top ] ) && ! isset( self::words( $parts[ $top ] )[ $name ] ) ) {
+				return false;
+			}
+			if ( isset( self::words( self::TABLE_PARTS )[ $name ] ) && ! ( isset( $parts[ $top ] ) && isset( self::words( $parts[ $top ] )[ $name ] ) ) ) {
+				return false;
+			}
+			if ( ! isset( $void[ $name ] ) ) {
+				$stack[] = $name;
+			}
+		}
+		return ! $stack;
+	}
+
+	/**
+	 * The classes and inline style of each element written in a block's own markup, in the order they come.
+	 *
+	 * An element is listed with the block-level tags, and the styled inline ones, it sits inside and its place
+	 * among the elements of its kind beside it, so a style moved to another element,
+	 * even of the same tag, is a change. Links, bold text and other inline tags have
+	 * no place of their own unless they carry a class or style, so words, links and
+	 * images can change freely round a styled word. Elements with neither class nor
+	 * style are left out. A slash written on an element that is not void is listed,
+	 * since it can make the markup after it part of that element in a reader that
+	 * counts it. Only formatting that cannot change the result is ignored: the order
+	 * of classes, spaces around the colons and semicolons of a style, and the class
+	 * WordPress and Spectra give an image for the file it shows.
+	 *
+	 * @param string[] $pieces Pieces of markup from read(), the block's own, around its children.
+	 * @return string[]
+	 */
+	private static function looks_of( $pieces ) {
+		$html = implode( '', $pieces );
+
+		// A browser reads an SVG by other rules (comments, CDATA, text elements all differ). Each one is set aside
+		// where a browser ends it, and kept exactly as written: an icon is part of the design. Our mark for where
+		// one stood gets a dash added wherever the page writes it itself, so the page cannot pass for one.
+		$svgs   = array();
+		$deep   = false;
+		$masked = self::set_aside_svgs( str_ireplace( 'bwplsv', 'bwplsv-', $html ), $svgs, $deep );
+		if ( $deep || preg_match( '/<(?:svg|math)(?![a-z0-9])/i', $masked ) ) {
+			// Too deep to follow, an SVG that never ends, or MathML: the markup has to stay exactly as it was.
+			return array( 'unreadable', trim( $html ) );
+		}
+		$tokens = self::html_tokens( $masked );
+		if ( ! self::tidy( $tokens ) ) {
+			// Tags a browser would close, move or rebuild by itself: every tag has to stay as it was, and only words may change.
+			$out = array( 'untidy' );
+			foreach ( $tokens as $token ) {
+				$attrs = $token['attrs'];
+				ksort( $attrs );
+				$out[] = ( $token['end'] ? '</' : '<' ) . $token['name'] . ( $attrs ? ' ' . json_encode( $attrs ) : '' ) . ( $token['slash'] ? '/' : '' )
+					. ( 'bwplsvg' === $token['name'] && $svgs ? ' ' . array_shift( $svgs ) : '' )
+					. ( isset( $token['text'] ) ? ' ' . $token['text'] : '' );
+			}
+			return $out;
+		}
+
+		$out    = array();
+		$void   = explode( '|', self::VOID_ALL );
+		$inline = explode( '|', self::INLINE );
+		$stack  = array(
+			array(
+				'tag'   => '',
+				'block' => true,
+				'shows' => true,
+				'seen'  => array(),
+			),
+		);
+
+		foreach ( $tokens as $token ) {
+			$name = $token['name'];
+
+			if ( $token['end'] ) {
+				// The markup is tidy, so an end tag closes the element open last.
+				array_pop( $stack );
+				continue;
+			}
+
+			$is_block = ! in_array( $name, $inline, true ) && 'bwplsvg' !== $name;
+			// An icon, a style or script element, a stylesheet and a font are style however they are written.
+			$whole = '';
+			if ( 'bwplsvg' === $name ) {
+				$whole = (string) array_shift( $svgs );
+			} elseif ( isset( self::words( self::STYLE_TAGS )[ $name ] ) ) {
+				$attrs = $token['attrs'];
+				ksort( $attrs );
+				$whole = json_encode( $attrs ) . ( isset( $token['text'] ) ? $token['text'] : '' );
+			}
+			$class    = '';
+			$style    = '';
+			if ( isset( $token['attrs']['class'] ) ) {
+				$classes = preg_split( '/\s+/', trim( $token['attrs']['class'] ), -1, PREG_SPLIT_NO_EMPTY );
+				$classes = array_filter(
+					$classes,
+					function ( $one ) {
+						return ! preg_match( '/^(?:wp-image|uag-image)-\d+$/', $one );
+					}
+				);
+				sort( $classes );
+				$class = implode( ' ', $classes );
+			}
+			if ( isset( $token['attrs']['style'] ) ) {
+				$style = rtrim( trim( preg_replace( '/\s*([:;])\s*/', '$1', preg_replace( '/\s+/', ' ', $token['attrs']['style'] ) ) ), ';' );
+			}
+			if ( '' !== $whole ) {
+				$style .= '|' . $whole;
+			}
+			$styled = '' !== $class || '' !== $style;
+			$shows  = $is_block || $styled;
+
+			// The nearest block-level element it sits in keeps the count.
+			$home = count( $stack ) - 1;
+			while ( ! $stack[ $home ]['block'] ) {
+				$home--;
+			}
+			$key = $is_block ? $name : 'inline ' . $name;
+			if ( $is_block || $styled ) {
+				$place = isset( $stack[ $home ]['seen'][ $key ] ) ? $stack[ $home ]['seen'][ $key ] : 0;
+
+				$stack[ $home ]['seen'][ $key ] = $place + 1;
+			}
+
+			if ( $styled ) {
+				$path = array();
+				foreach ( $stack as $frame ) {
+					if ( $frame['shows'] && '' !== $frame['tag'] ) {
+						$path[] = $frame['tag'];
+					}
+				}
+				$path[] = $name;
+				$mark   = ! in_array( $name, $void, true ) && $token['slash'] ? '/' : '';
+				$out[]  = implode( '>', $path ) . '#' . $place . $mark . '|' . $class . '|' . $style;
+			}
+
+			if ( ! in_array( $name, $void, true ) ) {
+				$stack[] = array(
+					// Which of the elements of its kind it is, so a style moved to the same place in another shows.
+					'tag'   => $is_block ? $name . '#' . $place : $name,
+					'block' => $is_block,
+					'shows' => $shows,
+					'seen'  => array(),
+				);
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * A block's settings without the ones that may change, in one order.
+	 *
+	 * Settings that cannot be read stand for themselves: they have to be the same text.
+	 *
+	 * @param string   $attrs   Settings, as written, or ''.
+	 * @param string[] $content Settings that may change.
+	 * @return array|string
+	 */
+	private static function styles_of( $attrs, $content ) {
+		if ( '' === trim( $attrs ) ) {
+			return array();
+		}
+		$settings = json_decode( $attrs, true );
+		if ( ! is_array( $settings ) ) {
+			return trim( $attrs );
+		}
+		return self::sorted( array_diff_key( $settings, array_flip( $content ) ) );
 	}
 
 	/**
@@ -2521,6 +3385,28 @@ final class Lock {
 	}
 
 	/**
+	 * The message given when a save would change a Spectra block's style on a locked page.
+	 *
+	 * @return string
+	 */
+	public static function style_message() {
+		return __( 'This page is locked. You can change its words, images, links and what is shown or hidden, but not its colours, spacing, fonts or layout. Ask an administrator to change those.', 'blueworx-page-lock' );
+	}
+
+	/**
+	 * Whether someone is kept from changing the style of Spectra blocks on this page.
+	 *
+	 * Only once the page has its layout: until the first layout is saved, its
+	 * styles can still be set.
+	 *
+	 * @param object $post The post.
+	 * @return bool
+	 */
+	public static function hides_style_controls( $post ) {
+		return self::frozen( $post );
+	}
+
+	/**
 	 * Registers the flag as post meta that only administrators can write.
 	 *
 	 * @return void
@@ -2601,7 +3487,8 @@ final class Lock {
 	 */
 	private static function restores( $post, $content ) {
 		$now = self::read( $content );
-		if ( self::relays( self::read( $post->post_content ), $now ) || self::without_ids( $content ) !== $content ) {
+		$was = self::read( $post->post_content );
+		if ( self::relays( $was, $now ) || self::restyles( $was, $now ) || self::without_ids( $content ) !== $content ) {
 			return false;
 		}
 		if ( self::$restoring === (int) $post->ID ) {
@@ -2637,9 +3524,19 @@ final class Lock {
 			return;
 		}
 		$post = get_post( $revision->post_parent );
+		$was  = self::read( $post->post_content );
+		$now  = self::read( $revision->post_content );
+		$why  = self::relays( $was, $now ) ? self::message() : '';
 		// An autosave holds whatever was typed, so its sections have to be where they were saved.
-		if ( self::relays( self::read( $post->post_content ), self::read( $revision->post_content ) ) || ( wp_is_post_autosave( $revision ) && self::refuses( $post->post_content, $revision->post_content ) ) ) {
-			wp_die( esc_html( self::message() ), '', array( 'response' => 403, 'back_link' => true ) );
+		if ( '' === $why && wp_is_post_autosave( $revision ) ) {
+			$why = self::reason( $post->post_content, $revision->post_content );
+		}
+		// A revision cannot bring back styles the page does not have now.
+		if ( '' === $why && self::restyles( $was, $now ) ) {
+			$why = self::style_message();
+		}
+		if ( '' !== $why ) {
+			wp_die( esc_html( $why ), '', array( 'response' => 403, 'back_link' => true ) );
 		}
 		self::$restoring = (int) $post->ID;
 	}
@@ -2658,8 +3555,9 @@ final class Lock {
 			return $prepared;
 		}
 		$existing = get_post( $prepared->ID );
-		if ( $existing && self::refuses( $existing->post_content, $prepared->post_content ) && ! self::restores( $existing, $prepared->post_content ) ) {
-			return new \WP_Error( 'blueworx_page_locked', self::message(), array( 'status' => 403 ) );
+		$why      = $existing ? self::reason( $existing->post_content, $prepared->post_content ) : '';
+		if ( '' !== $why && ! self::restores( $existing, $prepared->post_content ) ) {
+			return new \WP_Error( 'blueworx_page_locked', $why, array( 'status' => 403 ) );
 		}
 		return $prepared;
 	}
@@ -2715,9 +3613,11 @@ final class Lock {
 		$content = wp_unslash( $data['post_content'] );
 		if ( $post_id && self::applies( $post_id ) ) {
 			$existing = get_post( $post_id );
-			if ( $existing && self::refuses( $existing->post_content, $content ) && ! self::restores( $existing, $content ) ) {
+			$why      = $existing ? self::reason( $existing->post_content, $content ) : '';
+			if ( '' !== $why && ! self::restores( $existing, $content ) ) {
 				$data['post_content'] = wp_slash( $existing->post_content );
 				self::$dropped        = $post_id;
+				self::$dropped_why    = $why;
 				return $data;
 			}
 		}
@@ -2747,7 +3647,8 @@ final class Lock {
 	public static function redirect_post_location( $location, $post_id ) {
 		if ( self::$dropped && self::$dropped === (int) $post_id ) {
 			self::$dropped = 0;
-			$location      = add_query_arg( 'blueworx_page_locked', '1', remove_query_arg( 'message', $location ) );
+			// 'style' says the sections were fine and a Spectra block's style was not.
+			$location = add_query_arg( 'blueworx_page_locked', self::style_message() === self::$dropped_why ? 'style' : '1', remove_query_arg( 'message', $location ) );
 		}
 		return $location;
 	}
@@ -2774,7 +3675,9 @@ final class Lock {
 		if ( empty( $_GET['blueworx_page_locked'] ) ) {
 			return;
 		}
-		echo '<div class="notice notice-error"><p>' . esc_html( self::message() ) . '</p></div>';
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only picks which message to show.
+		$message = 'style' === $_GET['blueworx_page_locked'] ? self::style_message() : self::message();
+		echo '<div class="notice notice-error"><p>' . esc_html( $message ) . '</p></div>';
 	}
 
 	/**
@@ -2868,7 +3771,7 @@ final class Lock {
 		wp_enqueue_script(
 			'blueworx-page-lock',
 			self::$url . 'v1/page-lock.js',
-			array( 'wp-plugins', 'wp-editor', 'wp-components', 'wp-data', 'wp-element' ),
+			array( 'wp-plugins', 'wp-editor', 'wp-components', 'wp-data', 'wp-element', 'wp-hooks', 'wp-block-editor', 'wp-i18n' ),
 			self::$version,
 			true
 		);
@@ -2880,14 +3783,23 @@ final class Lock {
 				'canManage'    => self::can_manage(),
 				'openListView' => self::applies( $post->ID ),
 				// The page has no layout yet: lock the editor once its first one is saved.
-				'lockOnSave'   => self::applies( $post->ID ) && ! self::frozen( $post ),
 				'noAddButton'  => self::NO_ADD_BUTTON,
+				// A Spectra block's style controls would only fail, so they are not shown.
+				'hideStyles'   => self::hides_style_controls( $post ),
+				'lockOnSave'   => self::applies( $post->ID ) && ! self::frozen( $post ),
+				'styleBlocks'  => self::style_namespaces(),
+				'hideStylesCss' => self::HIDE_STYLES,
 				'copy'         => array(
 					'title'    => __( 'Page lock', 'blueworx-page-lock' ),
 					'label'    => __( 'Locked', 'blueworx-page-lock' ),
 					'help'     => __( 'Everyone else can change the words, images and links on this page, but not add, move or remove sections.', 'blueworx-page-lock' ),
 					'unlocked' => __( 'Anyone who can edit this page can change its sections.', 'blueworx-page-lock' ),
 					'locked'   => __( 'This page is locked. You can change its words, images and links, but not add, move or remove sections.', 'blueworx-page-lock' ),
+					'address'     => __( 'Map address', 'blueworx-page-lock' ),
+					'visibility'  => __( 'Show or hide', 'blueworx-page-lock' ),
+					'hideDesktop' => __( 'Hide on desktop', 'blueworx-page-lock' ),
+					'hideTablet'  => __( 'Hide on tablet', 'blueworx-page-lock' ),
+					'hideMobile'  => __( 'Hide on mobile', 'blueworx-page-lock' ),
 				),
 			)
 		);
@@ -2896,7 +3808,7 @@ final class Lock {
 		if ( self::frozen( $post ) ) {
 			wp_register_style( 'blueworx-page-lock', false, array(), self::$version );
 			wp_enqueue_style( 'blueworx-page-lock' );
-			wp_add_inline_style( 'blueworx-page-lock', self::NO_ADD_BUTTON );
+			wp_add_inline_style( 'blueworx-page-lock', self::NO_ADD_BUTTON . self::HIDE_STYLES );
 		}
 	}
 }

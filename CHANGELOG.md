@@ -1,5 +1,20 @@
 # Changelog
 
+## Page lock 1.2.0: Spectra blocks keep their styles
+
+- On a locked page, a client (or a connected tool) can still change the words, links, images, alt text and show/hide of a Spectra block, but a save that changes its colours, spacing, fonts or layout is refused with a plain message. An administrator can still change anything.
+- Setting a Spectra block's style is only checked once the page has its layout; the first layout can still be saved with its styles.
+- In the block editor, a client no longer sees the settings sidebar of a Spectra block on a locked page, because its controls would fail. A "Show or hide" button in the block's toolbar keeps hiding a block on desktop, tablet or mobile available.
+- In a Spectra block with an icon, links, images and bold text can still change; the icon itself, and any style written into the markup (a style element, a stylesheet, a font tag), cannot.
+- Markup whose tags are written out of order is checked tag by tag, so a style cannot be moved by misnesting tags.
+- A refused form save now says which it was: a section change, or a Spectra style change.
+- Anything on a Spectra block that is not on the list of words, links, images and show/hide settings counts as style. Sites can add to the list (`blueworx_page_lock_content_attributes`) or to the blocks that are checked (`blueworx_page_lock_style_namespaces`).
+- Restoring an old revision that has other styles is refused, the same as one with other sections.
+- New test page for the lock with free Spectra Blocks, installed from wordpress.org when the test runs. Spectra Blocks Pro is checked by hand on staging.
+- In a Spectra list, a client can add, remove and reorder items. A new item may look like the others in the list or like a new plain one, but cannot bring a style of its own.
+- A client cannot put a colour or font on words with the text toolbar, and is not offered the button that turns text into a heading. A map's address can be changed from its toolbar.
+- Recipe Book: the lock now covers Spectra blocks.
+
 ## Page lock 1.1.3: offers standard, Spectra, SureForms and the site's own blocks
 
 - A locked page used to offer a client every block that isn't WordPress's own. It now offers an approved list: standard WordPress blocks (not raw HTML or shortcodes), Spectra, SureForms and the site's own blocks.
