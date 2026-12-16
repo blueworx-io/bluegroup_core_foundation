@@ -520,8 +520,8 @@ final class Lock {
 			return false;
 		}
 		foreach ( $settings as $key => $value ) {
-			// The editor gives every block an id of its own, so an id says nothing about its style.
-			if ( in_array( $key, array( 'metadata', 'spectraId', 'block_id' ), true ) ) {
+			// An id, which the editor gives every block, and show or hide say nothing about its style.
+			if ( in_array( $key, array( 'metadata', 'spectraId', 'block_id', 'responsiveConditions' ), true ) ) {
 				continue;
 			}
 			if ( ! isset( $allowed[ $key ] ) || ! in_array( self::sorted( $value ), array_map( array( self::class, 'sorted' ), $allowed[ $key ] ), true ) ) {
@@ -2261,15 +2261,13 @@ final class Lock {
 	 * @return string
 	 */
 	private static function fingerprint( $node ) {
-		// A list of plain items is words, so what it holds says nothing about which block holds it.
-		$plain = self::plain( $node );
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- compared here and thrown away.
 		return serialize(
 			array(
 				$node['name'],
 				self::sorted( (array) json_decode( self::unmark( $node['attrs'] ), true ) ),
-				$plain ? array() : array_map( 'trim', $node['html'] ),
-				$plain ? array() : array_map( array( self::class, 'fingerprint' ), $node['children'] ),
+				array_map( 'trim', $node['html'] ),
+				array_map( array( self::class, 'fingerprint' ), $node['children'] ),
 			)
 		);
 	}
