@@ -656,9 +656,11 @@ input.bw-titleinput:focus{border-color:var(--bw-brand);box-shadow:none}
    otherwise the last card on a long screen sits underneath the bar and cannot
    be scrolled clear of it. Only pages that actually carry a bar pay for it. */
 .bw-page:has(.bw-savebar){padding-bottom:var(--bw-savebar-h)}
-/* On a narrow window the bar can take up to three rows: the hint, then the buttons on
-   up to two rows. The page keeps room for all three. */
-@media (max-width:960px){.bw-page:has(.bw-savebar){padding-bottom:calc(var(--bw-savebar-h) + 2 * (var(--bw-control-h) + var(--bw-space-7)))}}
+/* The room the page keeps depends on how many rows the bar can take. On a phone the
+   hint has a row to itself and the buttons take up to two more: three rows. Up to
+   782px the buttons can still wrap, so two rows. Wider, it is one. */
+@media (max-width:782px){.bw-page:has(.bw-savebar){padding-bottom:calc(var(--bw-savebar-h) + var(--bw-control-h) + var(--bw-space-7))}}
+@media (max-width:600px){.bw-page:has(.bw-savebar){padding-bottom:calc(var(--bw-savebar-h) + 2 * (var(--bw-control-h) + var(--bw-space-7)))}.bw-savebar__hint{flex-basis:100%}}
 
 /* Inside wp-admin the window is not the content column: the admin menu owns the
    left of it, at 160px, 36px once folded, and nothing at all on a phone where
