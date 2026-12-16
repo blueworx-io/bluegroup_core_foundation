@@ -7,6 +7,10 @@
 - A list is only free to change while its items hold nothing but words. A list with a button, a styled card or an extra container inside an item is fixed like the rest of the page, and its cards cannot be swapped round.
 - Tests added for a standard sample page and a Spectra sample page, and a browser test for words, an image and a link. This is the Foundation copy only; the theme copy is a separate card.
 
+## Client Figma files: three page widths
+
+- The page width in a client's Figma file now has a desktop, a tablet and a phone value, matching Content width on the theme's Design screen (theme 2.49.0).
+
 ## Design system: example settings screen no longer says keys are encrypted
 
 - The example secret key field said keys are "stored encrypted", which isn't true of anything we build. It now says only the last 4 characters are shown again, and that live sites should set the key in wp-config.php.
