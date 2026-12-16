@@ -632,6 +632,9 @@ input.bw-titleinput:focus{border-color:var(--bw-brand);box-shadow:none}
 .bw-tabs--inset{padding-left:0;padding-right:0;background:none}
 .bw-tab{flex:none;appearance:none;border:0;background:transparent;display:inline-flex;align-items:center;height:56px;font-family:var(--bw-font-body);font-size:var(--bw-size-body);font-weight:var(--bw-weight-medium);color:var(--bw-text-muted);padding:0 var(--bw-space-2);cursor:pointer;border-bottom:2px solid transparent;text-decoration:none;white-space:nowrap;transition:var(--bw-transition-control)}
 .bw-tab:hover{color:var(--bw-text-body)}
+/* The tab is as tall as the strip, which clips anything outside it, so the focus
+   ring is drawn inside the tab. */
+.bw-tab:focus-visible,.bw-admin .bw-tab:focus-visible{outline:var(--bw-focus-width) solid var(--bw-focus-color);outline-offset:-2px}
 .bw-tab.is-active{color:var(--bw-text-heading);border-bottom-color:var(--bw-brand)}
 .bw-tab__count{margin-left:var(--bw-space-3);font-size:var(--bw-size-xs);color:var(--bw-text-faint)}
 
@@ -647,6 +650,9 @@ input.bw-titleinput:focus{border-color:var(--bw-brand);box-shadow:none}
    otherwise the last card on a long screen sits underneath the bar and cannot
    be scrolled clear of it. Only pages that actually carry a bar pay for it. */
 .bw-page:has(.bw-savebar){padding-bottom:var(--bw-savebar-h)}
+/* On a narrow window the hint and the buttons wrap onto two rows, so the bar is
+   taller by one more control and one more gap. */
+@media (max-width:600px){.bw-page:has(.bw-savebar){padding-bottom:calc(var(--bw-savebar-h) + var(--bw-control-h) + var(--bw-space-7))}}
 
 /* Inside wp-admin the window is not the content column: the admin menu owns the
    left of it, at 160px, 36px once folded, and nothing at all on a phone where
