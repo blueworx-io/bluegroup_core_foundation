@@ -520,7 +520,8 @@ final class Lock {
 			return false;
 		}
 		foreach ( $settings as $key => $value ) {
-			if ( 'metadata' === $key ) {
+			// The editor gives every block an id of its own, so an id says nothing about its style.
+			if ( in_array( $key, array( 'metadata', 'spectraId', 'block_id' ), true ) ) {
 				continue;
 			}
 			if ( ! isset( $allowed[ $key ] ) || ! in_array( self::sorted( $value ), array_map( array( self::class, 'sorted' ), $allowed[ $key ] ), true ) ) {
