@@ -283,3 +283,92 @@ test('a client can still type words into a Spectra block in the editor and save'
   expect(await savedContent(page, adminNonce)).toContain('Typed by the client');
   expect((await save(page, adminNonce, built.raw)).ok()).toBeTruthy();
 });
+
+// Nothing can be added to a list until the editor has drawn it.
+const listDrawn = (p) => p.waitForFunction(() => {
+  const be = wp.data.select('core/block-editor');
+  const find = (blocks) => blocks.flatMap((b) => [b, ...find(b.innerBlocks)]);
+  const block = find(be.getBlocks()).find((b) => b.name === 'spectra/list');
+  return block && be.getBlockListSettings(block.clientId);
+}, null, { timeout: 60000 });
+
+test('a client can add and remove the items of a Spectra list in the editor, but not bring in a style', async ({ page, browser }) => {
+  test.setTimeout(400000);
+  const adminNonce = await nonceFor(page);
+  const headers = { 'X-WP-Nonce': adminNonce };
+  const made = await page.request.post('/wp-json/wp/v2/pages', {
+    headers,
+    data: { title: `Spectra list ${Date.now()}`, status: 'publish', content: '<!-- wp:paragraph --><p>Placeholder</p><!-- /wp:paragraph -->' },
+  });
+  const id = (await made.json()).id;
+  const rawOf = async () => (await (await page.request.get(`/wp-json/wp/v2/pages/${id}?context=edit`, { headers })).json()).content.raw;
+
+  // Built in the editor, with two items that look different.
+  await page.goto(`/wp-admin/post.php?post=${id}&action=edit`);
+  await waitForEditor(page);
+  await page.evaluate(async () => {
+    const { createBlock } = wp.blocks;
+    const item = (words, style) => createBlock('spectra/list-child-item', style, [
+      createBlock('spectra/list-child-icon'),
+      createBlock('spectra/container', { variationSelected: true }, [createBlock('spectra/content', { text: words })]),
+    ]);
+    wp.data.dispatch('core/block-editor').resetBlocks([
+      createBlock('spectra/container', { backgroundColor: 'primary', variationSelected: true }, [
+        createBlock('spectra/list', {}, [item('First item', { style: { color: { text: '#cc0000' } } }), item('Second item', {})]),
+      ]),
+    ]);
+  });
+  await listDrawn(page);
+  await page.waitForTimeout(3000); // Spectra fills in ids and places a moment after it draws the blocks.
+  await page.evaluate(() => wp.data.dispatch('core/editor').savePost());
+  const start = await rawOf();
+  expect(start).toContain('#cc0000');
+  // What Spectra writes by itself, which the lock must not take for a style.
+  expect(start).toContain('"index":2');
+
+  const { context, page: cp, nonce } = await asClient(browser);
+  await cp.goto(`/wp-admin/post.php?post=${id}&action=edit`);
+  await waitForEditor(cp);
+  await listDrawn(cp);
+  const list = () => cp.evaluate(() => {
+    const find = (blocks) => blocks.flatMap((b) => [b, ...find(b.innerBlocks)]);
+    const block = find(wp.data.select('core/block-editor').getBlocks()).find((b) => b.name === 'spectra/list');
+    return { id: block.clientId, items: block.innerBlocks.map((b) => b.clientId) };
+  });
+  const saveInEditor = () => cp.evaluate(async () => {
+    await wp.data.dispatch('core/editor').savePost();
+    const error = wp.data.select('core/notices').getNotices().filter((n) => n.status === 'error').map((n) => n.content);
+    return { ok: wp.data.select('core/editor').didPostSaveRequestSucceed(), error };
+  });
+
+  // A new item, as Spectra itself makes one, with words typed into it.
+  const before = await list();
+  await cp.evaluate(({ root }) => wp.data.dispatch('core/block-editor').insertBlock(wp.blocks.createBlock('spectra/list-child-item'), undefined, root), { root: before.id });
+  await expect.poll(async () => (await list()).items.length, { message: 'an item was added' }).toBe(3);
+  await cp.waitForTimeout(3000);
+  await cp.evaluate(() => {
+    const find = (blocks) => blocks.flatMap((b) => [b, ...find(b.innerBlocks)]);
+    const all = find(wp.data.select('core/block-editor').getBlocks()).filter((b) => b.name === 'spectra/list-child-item');
+    const wrapper = all[all.length - 1].innerBlocks.find((b) => b.name === 'spectra/container');
+    wp.data.dispatch('core/block-editor').insertBlock(wp.blocks.createBlock('spectra/content', { text: 'Third item' }), undefined, wrapper.clientId);
+  });
+  await cp.waitForTimeout(3000);
+  expect(await saveInEditor()).toEqual({ ok: true, error: [] });
+  expect(await rawOf()).toContain('Third item');
+
+  // The first item, the red one, taken off.
+  await cp.evaluate((item) => wp.data.dispatch('core/block-editor').removeBlock(item), (await list()).items[0]);
+  await expect.poll(async () => (await list()).items.length, { message: 'an item was removed' }).toBe(2);
+  await cp.waitForTimeout(3000);
+  expect(await saveInEditor()).toEqual({ ok: true, error: [] });
+  const after = await rawOf();
+  expect(after).not.toContain('First item');
+  expect(after).toContain('Second item');
+
+  // An item that brings a colour of its own is refused.
+  const styled = after.replace('<!-- /wp:spectra/list -->', '<!-- wp:spectra/list-child-item {"style":{"color":{"text":"#00cc00"}}} --><!-- wp:spectra/container {"variationSelected":true} --><!-- wp:spectra/content {"text":"Green"} /--><!-- /wp:spectra/container --><!-- /wp:spectra/list-child-item --><!-- /wp:spectra/list -->');
+  expect(styled).not.toBe(after);
+  const refused = await cp.request.post(`/wp-json/wp/v2/pages/${id}`, { headers: { 'X-WP-Nonce': nonce }, data: { content: styled } });
+  expect(refused.status()).toBe(403);
+  await context.close();
+});

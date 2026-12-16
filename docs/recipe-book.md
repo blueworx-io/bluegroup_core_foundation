@@ -158,7 +158,12 @@ remove or unlock sections, so the design cannot be broken.
 This keeps the fast build order and protects the layout. It replaces the
 18 Nov rule that client pages are built only from our own section blocks.
 
-**Spectra blocks (page lock 1.1.0).** A client keeps a Spectra block's words,
+The lock offers a client the approved blocks: standard WordPress blocks,
+Spectra, SureForms and the site's own. They can change words, links, images,
+alt text and show or hide, and add or remove list items. Adding, moving or
+removing buttons, cards or columns is refused.
+
+**Spectra blocks (page lock 1.2.0).** A client keeps a Spectra block's words,
 links, images, alt text and show/hide, but a save that changes its colours,
 spacing, fonts or layout is refused, and the editor hides the block's settings
 sidebar so the controls are not offered (Luke, 14 Dec: both). Administrators can
@@ -236,6 +241,9 @@ As of 11 Dec 2026. Strike each one through as it is fixed.
   colours, tints or gradients needs the theme extended first.
 - **The page lock covers Spectra's style, not standard blocks'.** See "Lock the
   page after the build" above.
+- **The page lock covers Spectra blocks by name (`spectra/`).** If a Spectra
+  block is missing from the client's block list, check its namespace and add it
+  with the `blueworx_page_lock_section_namespaces` filter.
 - **Nobody sees the page through the MCP.** A person checks the result in the
   editor (no "unexpected content" warnings) and on mobile before it is
   published.

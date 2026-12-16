@@ -1,6 +1,6 @@
 # Changelog
 
-## Page lock 1.1.0: Spectra blocks keep their styles
+## Page lock 1.2.0: Spectra blocks keep their styles
 
 - On a locked page, a client (or a connected tool) can still change the words, links, images, alt text and show/hide of a Spectra block, but a save that changes its colours, spacing, fonts or layout is refused with a plain message. An administrator can still change anything.
 - Setting a Spectra block's style is only checked once the page has its layout; the first layout can still be saved with its styles.
@@ -11,7 +11,19 @@
 - Anything on a Spectra block that is not on the list of words, links, images and show/hide settings counts as style. Sites can add to the list (`blueworx_page_lock_content_attributes`) or to the blocks that are checked (`blueworx_page_lock_style_namespaces`).
 - Restoring an old revision that has other styles is refused, the same as one with other sections.
 - New test page for the lock with free Spectra Blocks, installed from wordpress.org when the test runs. Spectra Blocks Pro is checked by hand on staging.
+- In a Spectra list, a client can add, remove and reorder items. A new item may look like the others in the list or like a new plain one, but cannot bring a style of its own.
 - Recipe Book: the lock now covers Spectra blocks.
+
+## Page lock 1.1.3: offers standard, Spectra, SureForms and the site's own blocks
+
+- A locked page used to offer a client every block that isn't WordPress's own. It now offers an approved list: standard WordPress blocks (not raw HTML or shortcodes), Spectra, SureForms and the site's own blocks.
+- A client can change words, links, images, alt text and show/hide, and add or remove list items. Adding, moving or removing buttons, cards or columns is still refused, on standard and Spectra pages.
+- A list is only free to change while its items hold nothing but words. A list with a button, a styled card or an extra container inside an item is fixed like the rest of the page, and its cards cannot be swapped round.
+- Tests added for a standard sample page and a Spectra sample page, and a browser test for words, an image and a link. This is the Foundation copy only; the theme copy is a separate card.
+
+## Client Figma files: three page widths
+
+- The page width in a client's Figma file now has a desktop, a tablet and a phone value, matching Content width on the theme's Design screen (theme 2.49.0).
 
 ## Design system: example settings screen no longer says keys are encrypted
 
