@@ -496,4 +496,13 @@ final class PageLockStylesTest extends TestCase {
 			self::box( '<section><p>A</p></section><section><p class="big">B</p></section>' )
 		) );
 	}
+
+	public function test_a_colour_cannot_be_stretched_over_more_of_the_same_words(): void {
+		$was = self::text( 'Hello <mark style="color:red">big</mark> World' );
+		$this->assertTrue( Lock::refuses( $was, self::text( 'Hello <mark style="color:red">big World</mark>' ) ), 'stretched' );
+		$this->assertTrue( Lock::refuses( $was, self::text( '<mark style="color:red">Hello</mark> big World' ) ), 'moved' );
+		$this->assertTrue( Lock::refuses( $was, self::text( 'Hello big World' ) ), 'taken off' );
+		$this->assertFalse( Lock::refuses( $was, self::text( '<strong>Hello</strong> <mark style="color:red"><em>big</em></mark> <a href="/x">World</a>' ) ), 'bold, italics and a link' );
+		$this->assertFalse( Lock::refuses( $was, self::text( 'Hello <mark style="color:red">small</mark> World' ) ), 'new words' );
+	}
 }

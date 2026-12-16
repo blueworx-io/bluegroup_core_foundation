@@ -399,7 +399,13 @@ test('a client can change a map address from the toolbar, and is not offered a n
   }, name);
 
   // Selected again until its toolbar shows: the editor may still be settling.
+  // WordPress's welcome window can open late on a first visit, and hides the
+  // rest of the screen from a search by role.
   const toolbarOf = (name) => expect(async () => {
+    await cp.evaluate(() => {
+      wp.data.dispatch('core/preferences').set('core/edit-post', 'welcomeGuide', false);
+      wp.data.dispatch('core/preferences').set('core', 'welcomeGuide', false);
+    });
     await select(name);
     await expect(cp.getByRole('button', { name: 'Show or hide' })).toBeVisible({ timeout: 3000 });
   }).toPass({ timeout: 90000 });

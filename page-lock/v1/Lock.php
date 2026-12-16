@@ -797,6 +797,9 @@ final class Lock {
 				if ( $before !== $after || self::looks_of( $old['html'] ) !== self::looks_of( $child['html'] ) ) {
 					return true;
 				}
+				if ( self::recolours_words( $old['attrs'], $child['attrs'], $content ) ) {
+					return true;
+				}
 				// Words can go, and a coloured word with them, but no colour can be put on others.
 				$had = array_count_values( self::text_styles( $old['attrs'], $content ) );
 				foreach ( array_count_values( self::text_styles( $child['attrs'], $content ) ) as $style => $count ) {
@@ -866,6 +869,70 @@ final class Lock {
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * Whether a text setting has the same words as before, but other words of it styled.
+	 *
+	 * @param string   $was     Settings as saved.
+	 * @param string   $now     Settings being saved.
+	 * @param string[] $content Settings that may change.
+	 * @return bool
+	 */
+	private static function recolours_words( $was, $now, $content ) {
+		$was = (array) json_decode( $was, true );
+		$now = (array) json_decode( $now, true );
+		foreach ( $content as $key ) {
+			if ( ! isset( $was[ $key ], $now[ $key ] ) || ! is_string( $was[ $key ] ) || ! is_string( $now[ $key ] ) || $was[ $key ] === $now[ $key ] ) {
+				continue;
+			}
+			$before = self::styled_letters( $was[ $key ] );
+			$after  = self::styled_letters( $now[ $key ] );
+			if ( $before[0] === $after[0] && $before[1] !== $after[1] ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * The words of some text, and the styles on each letter of them.
+	 *
+	 * @param string $html Text with its formatting.
+	 * @return array{0: string, 1: string[]}
+	 */
+	private static function styled_letters( $html ) {
+		$words   = '';
+		$letters = array();
+		$open    = array();
+		foreach ( preg_split( '/(<[^>]*>)/', $html, -1, PREG_SPLIT_DELIM_CAPTURE ) as $piece ) {
+			$tokens = self::html_tokens( $piece );
+			if ( ! $tokens ) {
+				$on = implode( ' ', array_filter( array_column( $open, 1 ), 'strlen' ) );
+				foreach ( str_split( $piece ) as $letter ) {
+					if ( '' !== trim( $letter ) ) {
+						$words    .= $letter;
+						$letters[] = $on;
+					}
+				}
+				continue;
+			}
+			$name = $tokens[0]['name'];
+			if ( ! $tokens[0]['end'] ) {
+				if ( ! in_array( $name, explode( '|', self::VOID_ALL ), true ) ) {
+					$style  = array_filter( array_intersect_key( $tokens[0]['attrs'], array( 'class' => 1, 'style' => 1 ) ), 'strlen' );
+					$open[] = array( $name, $style ? $name . json_encode( $style ) : '' );
+				}
+				continue;
+			}
+			for ( $at = count( $open ) - 1; $at >= 0; $at-- ) {
+				if ( $open[ $at ][0] === $name ) {
+					array_splice( $open, $at, 1 );
+					break;
+				}
+			}
+		}
+		return array( $words, $letters );
 	}
 
 	/**
