@@ -643,16 +643,17 @@ input.bw-titleinput:focus{border-color:var(--bw-brand);box-shadow:none}
    — on a short screen it simply came to rest wherever the content stopped, with
    dead space below it and Save floating in the middle of the window. Fixed, it
    is in the same place on every screen whatever the content does. */
-.bw-savebar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:var(--bw-space-7);padding:var(--bw-space-7) var(--bw-pad);background:var(--bw-surface-card);border-top:1px solid var(--bw-border);box-shadow:var(--bw-shadow-bar)}
-.bw-savebar__hint{margin:0 auto 0 0;font-size:var(--bw-size-body);color:var(--bw-text-muted);display:flex;align-items:center;gap:var(--bw-space-4)}
+.bw-savebar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;flex-wrap:nowrap;justify-content:flex-end;align-items:center;gap:var(--bw-space-7);padding:var(--bw-space-7) var(--bw-pad);background:var(--bw-surface-card);border-top:1px solid var(--bw-border);box-shadow:var(--bw-shadow-bar)}
+/* The bar never wraps: it is always one row, so the room the page keeps for it is
+   always right. A long hint is cut short with an ellipsis; the buttons keep their size. */
+.bw-savebar>*{flex:none}
+.bw-savebar__hint{flex:1 1 0;min-width:0;margin:0 auto 0 0;font-size:var(--bw-size-body);color:var(--bw-text-muted);display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bw-savebar__hint>.bw-icon{vertical-align:middle;margin-right:var(--bw-space-4)}
 
 /* A fixed bar is out of the flow, so the page has to keep its own room for it —
    otherwise the last card on a long screen sits underneath the bar and cannot
    be scrolled clear of it. Only pages that actually carry a bar pay for it. */
 .bw-page:has(.bw-savebar){padding-bottom:var(--bw-savebar-h)}
-/* On a narrow window the hint and the buttons wrap onto two rows, so the bar is
-   taller by one more control and one more gap. */
-@media (max-width:600px){.bw-page:has(.bw-savebar){padding-bottom:calc(var(--bw-savebar-h) + var(--bw-control-h) + var(--bw-space-7))}}
 
 /* Inside wp-admin the window is not the content column: the admin menu owns the
    left of it, at 160px, 36px once folded, and nothing at all on a phone where
