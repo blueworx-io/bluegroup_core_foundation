@@ -430,7 +430,11 @@ final class PageLockApprovedBlocksTest extends TestCase {
 			};
 			return $list( '<!-- wp:list-item --><li>Same' . $group( $list( $a ) ) . '</li><!-- /wp:list-item --><!-- wp:list-item --><li>Same' . $group( $list( $b ) ) . '</li><!-- /wp:list-item -->' );
 		};
-		$this->assertFalse( Lock::refuses( $page( $item( 'x' ), $item( 'y' ) ), $page( $item( 'y' ), $item( 'x' ) ) ) );
+		$was = $page( $item( 'x' ), $item( 'y' ) );
+		$now = $page( $item( 'y' ), $item( 'x' ) );
+		// The ids the lock hands out say the groups stayed put. Without them this reads the same as the groups trading places.
+		$this->assertFalse( Lock::refuses( $was, Lock::with_ids( $now ) ), 'with ids' );
+		$this->assertTrue( Lock::refuses( $was, $now ), 'without ids' );
 	}
 
 	public function test_a_spectra_item_keeps_one_marker(): void {
@@ -489,5 +493,30 @@ final class PageLockApprovedBlocksTest extends TestCase {
 
 		$card = $page( $item( '1', 'One' ) . $item( '2', 'Two', ',"backgroundColor":"primary"' ) );
 		$this->assertTrue( Lock::refuses( $card, $page( $item( '1', 'One' ) ) ), 'a styled card stays locked' );
+	}
+
+	public function test_columns_that_differ_only_in_their_lists_cannot_trade_places(): void {
+		$column = static function ( string ...$entries ): string {
+			$items = '';
+			foreach ( $entries as $entry ) {
+				$items .= '<!-- wp:list-item --><li>' . $entry . '</li><!-- /wp:list-item -->';
+			}
+			return '<!-- wp:column --><div class="wp-block-column"><!-- wp:list --><ul class="wp-block-list">' . $items . '</ul><!-- /wp:list --></div><!-- /wp:column -->';
+		};
+		$row = static function ( string $columns ): string {
+			return '<!-- wp:columns --><div class="wp-block-columns">' . $columns . '</div><!-- /wp:columns -->';
+		};
+		$was = $row( $column( 'A', 'B' ) . $column( 'C', 'D' ) );
+		$this->assertTrue( Lock::refuses( $was, $row( $column( 'C', 'D' ) . $column( 'A', 'B' ) ) ), 'swapped' );
+		$this->assertFalse( Lock::refuses( $was, $row( $column( 'A' ) . $column( 'C', 'D', 'E' ) ) ), 'entries added and removed' );
+	}
+
+	public function test_the_wrapper_in_a_list_item_can_be_hidden_on_mobile(): void {
+		$list = static function ( string $wrapper ): string {
+			return '<!-- wp:spectra/list --><!-- wp:spectra/list-child-item --><!-- wp:spectra/container {"variationSelected":true' . $wrapper . '} --><!-- wp:spectra/content {"text":"One"} /--><!-- /wp:spectra/container --><!-- /wp:spectra/list-child-item --><!-- /wp:spectra/list -->';
+		};
+		$hidden = $list( ',"responsiveConditions":{"hideOnMobile":true}' );
+		$this->assertFalse( Lock::refuses( $list( '' ), $hidden ), 'hidden' );
+		$this->assertFalse( Lock::refuses( $hidden, $list( '' ) ), 'shown again' );
 	}
 }
