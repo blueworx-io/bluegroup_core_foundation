@@ -433,3 +433,80 @@ test('a client can change a map address from the toolbar, and is not offered a n
   expect(raw).toContain('New words');
   expect(raw).toContain('"isRootBlock":true');
 });
+
+test('a section a tool built narrow stays narrow after a client edits its words', async ({ page, browser }) => {
+  test.setTimeout(300000);
+  const headers = { 'X-WP-Nonce': await nonceFor(page) };
+  const content = '<!-- wp:spectra/container {"variationSelected":true} -->\n<!-- wp:spectra/content {"text":"Narrow words"} /-->\n\n<!-- wp:spectra/button {"text":"Go","linkURL":"https://example.com/","showText":false,"icon":"circle-check","showIconOnHover":true,"hoverIcon":"circle-check","hoverIconAriaLabel":"Old label"} /-->\n<!-- /wp:spectra/container -->\n\n'
+    + '<!-- wp:group -->\n<div class="wp-block-group"><!-- wp:spectra/container {"variationSelected":true} -->\n<!-- wp:spectra/content {"text":"Grouped words"} /-->\n<!-- /wp:spectra/container --></div>\n<!-- /wp:group -->';
+  const made = await page.request.post('/wp-json/wp/v2/pages', { headers, data: { title: `Spectra narrow ${Date.now()}`, status: 'publish', content } });
+  expect(made.ok(), await made.text()).toBeTruthy();
+  const { id, link } = await made.json();
+  const widths = async () => {
+    await page.goto(link);
+    const boxes = page.locator('.wp-block-spectra-container');
+    await expect(boxes).toHaveCount(2);
+    return boxes.evaluateAll((all) => all.map((el) => [el.className.includes('alignfull'), Math.round(el.getBoundingClientRect().width)]));
+  };
+  const before = await widths();
+
+  const { context, page: cp } = await asClient(browser);
+  await cp.goto(`/wp-admin/post.php?post=${id}&action=edit`);
+  await waitForEditor(cp);
+  // Spectra has been over both containers once it has set their root flag, and the lock takes the width off just after.
+  const containers = () => cp.evaluate(() => {
+    const find = (blocks) => blocks.flatMap((b) => [b, ...find(b.innerBlocks)]);
+    return find(wp.data.select('core/block-editor').getBlocks()).filter((b) => b.name === 'spectra/container').map((b) => [b.attributes.isBlockRootParent, b.attributes.align || 'none']);
+  });
+  await expect.poll(containers, { timeout: 60000, message: 'both containers as built' }).toEqual([[true, 'none'], [true, 'none']]);
+
+  // The layout and width buttons are there for an administrator, but not shown to a client.
+  const select = (name) => cp.evaluate((wanted) => {
+    wp.data.dispatch('core/preferences').set('core/edit-post', 'welcomeGuide', false);
+    wp.data.dispatch('core/preferences').set('core', 'welcomeGuide', false);
+    const find = (blocks) => blocks.flatMap((b) => [b, ...find(b.innerBlocks)]);
+    const block = find(wp.data.select('core/block-editor').getBlocks()).find((b) => b.name === wanted);
+    wp.data.dispatch('core/block-editor').selectBlock(block.clientId);
+  }, name);
+  const toolbarOf = (name) => expect(async () => {
+    await select(name);
+    await expect(cp.getByRole('button', { name: 'Show or hide' })).toBeVisible({ timeout: 3000 });
+  }).toPass({ timeout: 90000 });
+  await toolbarOf('spectra/container');
+  for (const label of ['Change Layout', 'Align']) {
+    const button = cp.locator(`.block-editor-block-toolbar [aria-label="${label}"]`);
+    await expect(button, label).toHaveCount(1);
+    await expect(button, label).toBeHidden();
+  }
+
+  // A button that is only an icon: its screen-reader label is content.
+  await toolbarOf('spectra/button');
+  for (const [name, words] of [['Label for screen readers', 'Read <the> News&notes'], ['Label for screen readers on hover', 'New <label>']]) {
+    await cp.getByRole('button', { name, exact: true }).click();
+    await cp.getByRole('textbox', { name, exact: true }).fill(words);
+    await expect(cp.getByRole('textbox', { name, exact: true })).toHaveValue(words);
+    await cp.getByRole('button', { name, exact: true }).click();
+  }
+
+  const saved = await cp.evaluate(async () => {
+    const find = (blocks) => blocks.flatMap((b) => [b, ...find(b.innerBlocks)]);
+    for (const block of find(wp.data.select('core/block-editor').getBlocks()).filter((b) => b.name === 'spectra/content')) {
+      wp.data.dispatch('core/block-editor').updateBlockAttributes(block.clientId, { text: `${block.attributes.text} changed` });
+    }
+    await wp.data.dispatch('core/editor').savePost();
+    const error = wp.data.select('core/notices').getNotices().filter((n) => n.status === 'error').map((n) => n.content);
+    return { ok: wp.data.select('core/editor').didPostSaveRequestSucceed(), error };
+  });
+  expect(saved).toEqual({ ok: true, error: [] });
+  await context.close();
+
+  const raw = (await (await page.request.get(`/wp-json/wp/v2/pages/${id}?context=edit`, { headers })).json()).content.raw;
+  expect(raw).toContain('Narrow words changed');
+  expect(raw).toContain('Grouped words changed');
+  expect(raw).not.toContain('"align"');
+  expect(raw).not.toContain('isBlockRootParent');
+  expect(await widths(), 'the page looks as it was built').toEqual(before);
+  await expect(page.getByRole('link', { name: 'Read <the> News&notes', exact: true }), 'what the published button announces').toBeVisible();
+  await expect(page.locator('[data-hover-aria-label]')).toHaveAttribute('data-hover-aria-label', 'New <label>');
+  expect(pageErrors).toEqual([]);
+});

@@ -50,16 +50,28 @@
 	var hidingStyles = !! config.hideStyles;
 	var styleClass = 'blueworx-page-lock-hide-styles';
 
+	// Whether the site lets clients choose a width.
+	var widthIsContent = ( config.contentAttrs || [] ).indexOf( 'align' ) !== -1;
+
 	function watchSelection() {
 		if ( ! hidingStyles ) {
 			return;
 		}
-		// Spectra's own button for turning text into a heading, named in the
-		// person's language. The server keeps the tag as built.
+		// Spectra's own toolbar buttons for turning text into a heading, for the
+		// layout of a container and for its width, named in the person's
+		// language. The server keeps all three as built, unless the site lets
+		// clients choose a width.
 		if ( wp.i18n ) {
-			var tagButton = document.createElement( 'style' );
-			tagButton.textContent = 'body.' + styleClass + ' .block-editor-block-toolbar [aria-label=' + JSON.stringify( wp.i18n.__( 'Change HTML tag', 'spectra-blocks' ) ) + ']{display:none!important}';
-			document.head.appendChild( tagButton );
+			var __ = wp.i18n.__;
+			var buttons = document.createElement( 'style' );
+			buttons.textContent = [
+				__( 'Change HTML tag', 'spectra-blocks' ),
+				__( 'Change Layout', 'spectra-blocks' ),
+				widthIsContent ? '' : __( 'Align', 'spectra-blocks' ),
+			].filter( Boolean ).map( function ( label ) {
+				return 'body.' + styleClass + ' .block-editor-block-toolbar [aria-label=' + JSON.stringify( label ) + ']';
+			} ).join( ',' ) + '{display:none!important}';
+			document.head.appendChild( buttons );
 		}
 		var last = null;
 		wp.data.subscribe( function () {
@@ -129,8 +141,66 @@
 		);
 	}
 
-	// A map's address is content, and Spectra offers it only in the sidebar.
-	function AddressControl( props ) {
+	// Opening a page, Spectra makes a container full width if it was saved without
+	// its root flag. The server does not keep that, so the editor does not show it.
+	// Spectra does it once, so it is undone once, and a width a person picks stays.
+	function KeepWidth( props ) {
+		var built = wp.element.useRef( ! props.attributes.align && ! props.attributes.isBlockRootParent );
+		var align = props.attributes.align;
+		wp.element.useEffect( function () {
+			if ( built.current && 'full' === align ) {
+				built.current = false;
+				var editor = wp.data.dispatch( 'core/block-editor' );
+				editor.__unstableMarkNextChangeAsNotPersistent();
+				editor.updateBlockAttributes( props.clientId, { align: undefined } );
+			}
+		}, [ align ] );
+		return null;
+	}
+
+	// The settings that name a block for screen readers where nothing on the page
+	// shows them: a button that is only an icon, or an icon that is not decoration.
+	// Spectra reads out such a button's own text unless it has a label setting, or
+	// a label written into its HTML attributes, which is not the client's to change.
+	// Its plain button has to be a link for that, and Pro's form button never does it.
+	function labelSettings( props ) {
+		var a = props.attributes;
+		var type = wp.blocks && wp.blocks.getBlockType( props.name );
+		var has = ( type && type.attributes ) || {};
+		var written = ( Array.isArray( a.htmlAttributes ) ? a.htmlAttributes : [] ).some( function ( row ) {
+			return row && 'aria-label' === String( row.attribute || '' ).trim().toLowerCase() && String( row.value || '' ).trim();
+		} );
+		var out = [];
+		if ( has.showText && ! a.showText ) {
+			if ( has.ariaLabel ) {
+				out.push( 'ariaLabel' );
+			} else if ( has.text && ! written && 'spectra-pro/form-button' !== props.name && ( 'spectra/button' !== props.name || a.linkURL ) ) {
+				out.push( 'text' );
+			}
+			if ( has.hoverIconAriaLabel && a.showIconOnHover && a.hoverIcon ) {
+				out.push( 'hoverIconAriaLabel' );
+			}
+		}
+		if ( has.accessibilityLabel && ( 'svg' === a.accessibilityMode || 'image' === a.accessibilityMode ) ) {
+			out.push( 'accessibilityLabel' );
+		}
+		return out;
+	}
+
+	// A label is kept as HTML: angle brackets are stored as entities, or WordPress
+	// would take the words in them out. A button's text can have formatting too,
+	// which nobody hears, so only its words are shown.
+	function labelWords( setting, value ) {
+		var box = document.createElement( 'text' === setting ? 'template' : 'textarea' );
+		box.innerHTML = value || '';
+		return 'text' === setting ? box.content.textContent : box.value;
+	}
+	function labelHtml( words ) {
+		return words.replace( /&(?=[#a-z0-9])/gi, '&amp;' ).replace( /</g, '&lt;' ).replace( />/g, '&gt;' );
+	}
+
+	// One line of content that Spectra offers only in the sidebar, such as a map's address.
+	function TextControl( props ) {
 		return h(
 			wp.blockEditor.BlockControls,
 			{ group: 'other' },
@@ -138,8 +208,8 @@
 				popoverProps: { placement: 'bottom-start' },
 				renderToggle: function ( state ) {
 					return h( wp.components.ToolbarButton, {
-						icon: 'location',
-						label: config.copy.address,
+						icon: props.icon,
+						label: props.label,
 						onClick: state.onToggle,
 						isPressed: state.isOpen,
 						'aria-expanded': state.isOpen,
@@ -152,10 +222,12 @@
 						h( wp.components.TextControl, {
 							__nextHasNoMarginBottom: true,
 							__next40pxDefaultSize: true,
-							label: config.copy.address,
-							value: props.attributes.address || '',
+							label: props.label,
+							value: props.isLabel ? labelWords( props.setting, props.block.attributes[ props.setting ] ) : props.block.attributes[ props.setting ] || '',
 							onChange: function ( value ) {
-								props.setAttributes( { address: value } );
+								var next = {};
+								next[ props.setting ] = props.isLabel ? labelHtml( value ) : value;
+								props.block.setAttributes( next );
 							},
 						} )
 					);
@@ -167,15 +239,21 @@
 	if ( wp.hooks && wp.blockEditor && wp.blockEditor.BlockControls ) {
 		wp.hooks.addFilter( 'editor.BlockEdit', 'blueworx-page-lock/visibility', function ( BlockEdit ) {
 			return function ( props ) {
-				if ( ! hidingStyles || ! props.isSelected || ! keepsStyle( props.name ) ) {
+				if ( ! hidingStyles || ! keepsStyle( props.name ) ) {
 					return h( BlockEdit, props );
 				}
+				var labels = props.isSelected ? labelSettings( props ) : [];
 				return h(
 					wp.element.Fragment,
 					null,
 					h( BlockEdit, props ),
-					/\/google-map$/.test( props.name ) ? h( AddressControl, props ) : null,
-					h( VisibilityControl, props )
+					'spectra/container' === props.name ? h( KeepWidth, props ) : null,
+					props.isSelected && /\/google-map$/.test( props.name ) ? h( TextControl, { block: props, setting: 'address', icon: 'location', label: config.copy.address } ) : null,
+					labels.map( function ( setting ) {
+						var hover = 'hoverIconAriaLabel' === setting;
+						return h( TextControl, { key: setting, isLabel: true, block: props, setting: setting, icon: hover ? 'universal-access' : 'universal-access-alt', label: hover ? config.copy.hoverLabel : config.copy.readerLabel } );
+					} ),
+					props.isSelected ? h( VisibilityControl, props ) : null
 				);
 			};
 		} );

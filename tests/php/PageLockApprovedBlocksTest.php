@@ -92,6 +92,23 @@ final class PageLockApprovedBlocksTest extends TestCase {
 		);
 	}
 
+	public function test_an_item_of_a_list_the_lock_frees_is_offered_though_its_other_blocks_are_not(): void {
+		// The older Spectra is not approved, but a list already built with it can still take items.
+		$this->assertSame( [ 'uagb/icon-list-child' ], Lock::section_blocks( [ 'uagb/container', 'uagb/icon-list', 'uagb/icon-list-child' ], '<!-- wp:uagb/icon-list --><!-- /wp:uagb/icon-list -->' ) );
+	}
+
+	public function test_an_item_of_an_unapproved_list_is_not_offered_on_a_page_without_that_list(): void {
+		$GLOBALS['bwpl_blocks'] = [ 'core/paragraph', 'uagb/icon-list', 'uagb/icon-list-child' ];
+		$GLOBALS['bwpe_stub']['meta'][1][ Lock::META ] = '1';
+		$offered = static function ( $content ) {
+			$GLOBALS['bwpe_stub']['posts'][1] = [ 'ID' => 1, 'post_type' => 'page', 'post_content' => $content ];
+			return Lock::allowed_blocks( true, (object) [ 'post' => get_post( 1 ) ] );
+		};
+		$this->assertSame( [ 'core/paragraph' ], $offered( '' ) );
+		$this->assertSame( [ 'core/paragraph', 'uagb/icon-list-child' ], $offered( '<!-- wp:uagb/icon-list {"block_id":"a"} --><!-- /wp:uagb/icon-list -->' ) );
+		$this->assertSame( [ 'core/paragraph', 'uagb/icon-list-child' ], $offered( "<!-- wp:group --><div><!-- wp:uagb/icon-list\n{\"block_id\":\"a\"} --><!-- /wp:uagb/icon-list --></div><!-- /wp:group -->" ), 'written over two lines, inside another block' );
+	}
+
 	public function test_a_name_with_no_namespace_is_never_offered(): void {
 		$this->assertSame( [], Lock::section_blocks( [ 'paragraph', '' ] ) );
 	}

@@ -1,5 +1,13 @@
 # Changelog
 
+## Page lock 1.2.1: a client's text edit no longer widens a section
+
+- Opening a page, Spectra makes a container full width if it was saved without a width. A client's save kept that, so a narrow section could stretch across the page. The lock now takes it off again, and the editor shows the section as built. The same goes for a container inside a standard group, where a client's save used to be refused.
+- Headings, tables, rules and other layout can no longer be written into a Spectra block's words by a connected tool. Bold, italics, links and line breaks still can.
+- Spectra's "Change Layout" and "Align" toolbar buttons are hidden from a client on a locked page, because their changes are refused.
+- A client can change the screen-reader label of a Spectra icon, or of a button that is only an icon, from the block's toolbar.
+- A list already built with the older Spectra can take new items. The older Spectra's other blocks are still not offered.
+
 ## Design system 1.4.1: matches the Spectra and SureForms admin look
 
 - The admin design system now looks like the Spectra, SureForms and SureRank admin screens, so BlueWorx screens sit in the same family. Neutral greys, 14px text, 40px buttons and inputs with a 6px corner, a bigger toggle, sentence-case labels, badges and table headers, tabs as a 56px sub header and a flat 240px side menu. The BlueWorx indigo, ink and fonts stay.

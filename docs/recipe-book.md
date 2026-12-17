@@ -163,7 +163,7 @@ Spectra, SureForms and the site's own. They can change words, links, images,
 alt text and show or hide, and add or remove list items. Adding, moving or
 removing buttons, cards or columns is refused.
 
-**Spectra blocks (page lock 1.2.0).** A client keeps a Spectra block's words,
+**Spectra blocks (page lock 1.2.1).** A client keeps a Spectra block's words,
 links, images, alt text and show/hide, but a save that changes its colours,
 spacing, fonts or layout is refused, and the editor hides the block's settings
 sidebar so the controls are not offered (Luke, 14 Dec: both). Administrators can
@@ -171,6 +171,8 @@ change anything. A setting counts as style unless it is on the lock's list of
 content settings, so if a client's words on a Spectra block are ever refused,
 add the setting with the `blueworx_page_lock_content_attributes` filter.
 Free Spectra is tested in CI; Spectra Pro is checked by hand on staging.
+From 1.2.1 a container keeps the width it was built with. Set the width when
+building: one saved without any stays at the content width.
 
 **Not done yet:** the lock does not check the style of standard WordPress
 blocks, only Spectra's.

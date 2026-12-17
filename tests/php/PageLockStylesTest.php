@@ -117,7 +117,9 @@ final class PageLockStylesTest extends TestCase {
 		// Only that value, and only where the block had none.
 		$this->assertTrue( Lock::refuses( $was, str_replace( '"full"', '"wide"', $now ) ) );
 		$this->assertTrue( Lock::refuses( '<!-- wp:spectra/container {"align":"wide"} --><div></div><!-- /wp:spectra/container -->', '<!-- wp:spectra/container {"align":"full"} --><div></div><!-- /wp:spectra/container -->' ) );
-		$this->assertTrue( Lock::refuses( '<!-- wp:spectra/container {"isBlockRootParent":false} --><div></div><!-- /wp:spectra/container -->', '<!-- wp:spectra/container {"isBlockRootParent":true} --><div></div><!-- /wp:spectra/container -->' ) );
+		// It switches the flag on where it was saved off, and never off.
+		$this->assertFalse( Lock::refuses( '<!-- wp:spectra/container {"isBlockRootParent":false} --><div></div><!-- /wp:spectra/container -->', '<!-- wp:spectra/container {"isBlockRootParent":true} --><div></div><!-- /wp:spectra/container -->' ) );
+		$this->assertTrue( Lock::refuses( '<!-- wp:spectra/container {"isBlockRootParent":true} --><div></div><!-- /wp:spectra/container -->', '<!-- wp:spectra/container {"isBlockRootParent":false} --><div></div><!-- /wp:spectra/container -->' ) );
 	}
 
 	public function test_a_class_or_inline_style_written_into_the_markup_is_refused(): void {
@@ -507,5 +509,143 @@ final class PageLockStylesTest extends TestCase {
 		$class_first = self::text( 'Hello <mark class="has-inline-color" style="color:red">big</mark> World' );
 		$style_first = self::text( '<strong>Hello</strong> <mark style="color:red" class="has-inline-color">big</mark> World' );
 		$this->assertFalse( Lock::refuses( $class_first, $style_first ), 'the same colour, written in another order' );
+	}
+
+	// What Spectra's editor adds is let through, but not kept where it changes the look.
+
+	/** What is stored after a client saves $now over $was. */
+	private function stored( string $was, string $now ): string {
+		$this->page( 7, $was );
+		$data = Lock::insert_guard( [ 'post_content' => wp_slash( $now ), 'post_type' => 'page' ], [ 'ID' => 7 ] );
+		return wp_unslash( $data['post_content'] );
+	}
+
+	public function test_full_width_spectras_editor_adds_is_not_kept(): void {
+		$was = '<!-- wp:spectra/container {"backgroundColor":"primary"} --><!-- wp:spectra/content {"text":"Old"} /--><!-- /wp:spectra/container -->';
+		$now = '<!-- wp:spectra/container {"align":"full","backgroundColor":"primary","isBlockRootParent":true} --><!-- wp:spectra/content {"text":"New"} /--><!-- /wp:spectra/container -->';
+		$this->assertFalse( Lock::refuses( $was, $now ), 'the words can still be saved' );
+		$this->assertSame( str_replace( 'Old', 'New', $was ), $this->stored( $was, $now ) );
+	}
+
+	public function test_full_width_is_taken_off_a_container_saved_with_no_settings(): void {
+		$was = '<!-- wp:spectra/container --><div></div><!-- /wp:spectra/container -->';
+		$now = '<!-- wp:spectra/container {"align":"full","isBlockRootParent":true} --><div></div><!-- /wp:spectra/container -->';
+		$this->assertSame( $was, $this->stored( $was, $now ) );
+	}
+
+	public function test_a_container_that_was_already_full_width_stays_so(): void {
+		$was = '<!-- wp:spectra/container {"align":"full","isBlockRootParent":true} --><!-- wp:spectra/content {"text":"Old"} /--><!-- /wp:spectra/container -->';
+		$now = str_replace( 'Old', 'New', $was );
+		$this->assertSame( $now, $this->stored( $was, $now ) );
+	}
+
+	public function test_full_width_set_by_hand_on_a_container_that_has_its_root_flag_is_refused(): void {
+		// Spectra only adds the width together with the flag, so on its own it was chosen.
+		$was = '<!-- wp:spectra/container {"isBlockRootParent":true} --><div></div><!-- /wp:spectra/container -->';
+		$this->assertTrue( Lock::refuses( $was, str_replace( '{', '{"align":"full",', $was ) ) );
+	}
+
+	public function test_a_container_inside_a_standard_group_is_filled_in_too_and_not_kept(): void {
+		$was = '<!-- wp:group --><div class="wp-block-group"><!-- wp:spectra/container --><!-- wp:spectra/content {"text":"Old"} /--><!-- /wp:spectra/container --></div><!-- /wp:group -->';
+		$now = str_replace( [ '<!-- wp:spectra/container --><!-- wp:spectra/content', 'Old' ], [ '<!-- wp:spectra/container {"align":"full","isBlockRootParent":true} --><!-- wp:spectra/content', 'New' ], $was );
+		$this->assertFalse( Lock::refuses( $was, $now ) );
+		$this->assertSame( str_replace( 'Old', 'New', $was ), $this->stored( $was, $now ) );
+	}
+
+	public function test_an_administrators_full_width_is_kept(): void {
+		$this->admin();
+		$now = '<!-- wp:spectra/container {"align":"full","isBlockRootParent":true} --><div></div><!-- /wp:spectra/container -->';
+		$this->assertSame( $now, $this->stored( '<!-- wp:spectra/container --><div></div><!-- /wp:spectra/container -->', $now ) );
+	}
+
+	public function test_a_width_stays_where_the_site_lets_clients_choose_one(): void {
+		$was = '<!-- wp:spectra/container --><div></div><!-- /wp:spectra/container -->';
+		$now = '<!-- wp:spectra/container {"align":"full","isBlockRootParent":true} --><div></div><!-- /wp:spectra/container -->';
+		$GLOBALS['bwpe_stub']['filters']['blueworx_page_lock_content_attributes'] = [ 'text', 'align' ];
+		$this->assertStringContainsString( '"align":"full"', $this->stored( $was, $now ), 'width named as content' );
+		unset( $GLOBALS['bwpe_stub']['filters']['blueworx_page_lock_content_attributes'] );
+		$GLOBALS['bwpe_stub']['filters']['blueworx_page_lock_style_namespaces'] = [ 'uagb' ];
+		$this->assertSame( $now, $this->stored( $was, $now ), 'Spectra not style locked' );
+	}
+
+	public function test_the_added_width_comes_off_however_the_settings_are_written(): void {
+		$was = '<!-- wp:spectra/container {"a":1.0} --><div></div><!-- /wp:spectra/container -->';
+		foreach ( [ '{"a":1.0,"\u0061lign":"full","isBlockRootParent":true}', '{"align":"full","a":1.0,"align":"full","isBlockRootParent":true}' ] as $attrs ) {
+			$stored = $this->stored( $was, '<!-- wp:spectra/container ' . $attrs . ' --><div></div><!-- /wp:spectra/container -->' );
+			$this->assertSame( $was, $stored, $attrs );
+		}
+	}
+
+	public function test_taking_the_added_width_off_never_harms_the_other_settings(): void {
+		$was    = '<!-- wp:spectra/container {"a":"C:\\\\","b":"--<&>\\u0022"} --><div></div><!-- /wp:spectra/container -->';
+		$now    = '<!-- wp:spectra/container {"a":"C:\\\\","b":"--<&>\\u0022","align":"full","align":"full","isBlockRootParent":true} --><div></div><!-- /wp:spectra/container -->';
+		$stored = $this->stored( $was, $now );
+		preg_match( '/({.*}) -->/', $stored, $attrs );
+		$this->assertSame( [ 'a' => 'C:\\', 'b' => '--<&>"' ], json_decode( $attrs[1], true ), $stored );
+		$huge = '<!-- wp:spectra/container {"a":1e999,"align":"full","align":"full","isBlockRootParent":true} --><div></div><!-- /wp:spectra/container -->';
+		$this->assertStringContainsString( '"a":1e999', $this->stored( '<!-- wp:spectra/container {"a":1e999} --><div></div><!-- /wp:spectra/container -->', $huge ), 'a number too big to write out' );
+	}
+
+	public function test_a_container_saved_with_its_root_flag_off_can_still_have_its_words_changed(): void {
+		$page = static function ( $attrs, $words ) {
+			return '<!-- wp:spectra/container ' . $attrs . ' --><!-- wp:spectra/content {"text":"' . $words . '"} /--><!-- /wp:spectra/container -->';
+		};
+		$was = $page( '{"isBlockRootParent":false}', 'Old' );
+		$now = $page( '{"isBlockRootParent":true,"align":"full"}', 'New' );
+		$this->assertFalse( Lock::refuses( $was, $now ) );
+		$this->assertSame( $page( '{"isBlockRootParent":false}', 'New' ), $this->stored( $was, $now ), 'width and flag off again' );
+		$this->assertSame( $page( '{"isBlockRootParent":false}', 'New' ), $this->stored( $was, $page( '{"isBlockRootParent":true}', 'New' ) ), 'flag alone' );
+		$inner = '<!-- wp:spectra/container --><!-- wp:spectra/container {"isBlockRootParent":%s} --><!-- /wp:spectra/container --><!-- /wp:spectra/container -->';
+		$this->assertTrue( Lock::refuses( sprintf( $inner, 'false' ), sprintf( $inner, 'true' ) ), 'not inside another Spectra block' );
+	}
+
+	// Layout written into the words.
+
+	public function test_a_tag_left_unfinished_still_counts(): void {
+		foreach ( [ 'One two <h2 ', 'One two <h2', 'One two <h2 title=\u0022a', "One two <h2 title='a", 'One two <span style=\u0022color:red\u0022 ' ] as $words ) {
+			$this->assertTrue( Lock::refuses( '<!-- wp:spectra/content {"text":"One two"} /-->', '<!-- wp:spectra/content {"text":"' . $words . '"} /-->' ), $words );
+		}
+		$this->assertFalse( Lock::refuses( self::text( 'One two' ), self::text( 'One < two' ) ), 'a lone bracket' );
+	}
+
+	public function test_a_badly_written_tag_counts_as_the_tag_wordpress_makes_of_it(): void {
+		foreach ( [ 'One <h2"x>two', 'One <h2:x>two', 'One <h2=>two', 'One < h2>two', 'One <b title="x>y <h2>two', "One <h\x002>two", 'One <span"x style="color:red">two', 'One <b style="color:red>two', "One <!--\n> <h2 style=\"color:red\">two" ] as $words ) {
+			$this->assertTrue( Lock::refuses( self::text( 'One two' ), self::text( $words ) ), $words );
+		}
+	}
+
+	public function test_angle_brackets_round_words_that_are_no_element_are_only_words(): void {
+		foreach ( [ 'Back <- here', 'a <-> b', 'Takes <3-5 days>', 'I <3 you' ] as $words ) {
+			$this->assertFalse( Lock::refuses( self::text( 'One two' ), self::text( $words ) ), $words );
+		}
+		$this->assertFalse( Lock::refuses( '<!-- wp:spectra-pro/field {"placeholder":"Name","label":"Name"} /-->', '<!-- wp:spectra-pro/field {"placeholder":"Name <first last>","label":"Name <yours>"} /-->' ) );
+	}
+
+	public function test_layout_elements_cannot_be_written_into_a_text_setting(): void {
+		$was = self::text( 'One two' );
+		foreach ( [ '<div>One</div> two', '<h2>One</h2> two', 'One<hr> two', '<table><tr><td>One</td></tr></table> two', '<ul><li>One</li></ul> two', 'One <span hidden>two</span>' ] as $words ) {
+			$this->assertTrue( Lock::refuses( $was, self::text( $words ) ), $words );
+		}
+	}
+
+	public function test_formatting_links_and_line_breaks_in_a_text_setting_still_go_through(): void {
+		$this->assertFalse( Lock::refuses( self::text( 'One two' ), self::text( '<strong>One</strong><br><em>two</em> <a href="/x" target="_blank" rel="noopener">three</a> <sup>4</sup> <code>five</code>' ) ) );
+	}
+
+	public function test_angle_brackets_in_a_label_or_alt_text_are_only_words(): void {
+		// A label or alt text is shown as typed, so angle brackets in it are only words.
+		foreach ( [ 'ariaLabel', 'hoverIconAriaLabel', 'accessibilityLabel', 'alt', 'address', 'prefix', 'suffix' ] as $key ) {
+			$label = static function ( $words ) use ( $key ) {
+				return '<!-- wp:spectra/button ' . json_encode( [ $key => $words ] ) . ' /-->';
+			};
+			$this->assertFalse( Lock::refuses( $label( 'Press Enter' ), $label( 'Press <Enter> in the <table>' ) ), $key );
+		}
+	}
+
+	public function test_layout_already_in_a_text_setting_stays_where_it_is(): void {
+		$was = self::text( '<h2>One</h2>two' );
+		$this->assertFalse( Lock::refuses( $was, self::text( '<h2>One more</h2>two' ) ), 'words in it' );
+		$this->assertFalse( Lock::refuses( $was, self::text( 'One two three' ) ), 'taken out with its words' );
+		$this->assertTrue( Lock::refuses( $was, self::text( '<h2>Onetwo</h2>' ) ), 'stretched over the same words' );
 	}
 }
