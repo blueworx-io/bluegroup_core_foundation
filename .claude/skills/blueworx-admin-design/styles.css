@@ -645,22 +645,28 @@ input.bw-titleinput:focus{border-color:var(--bw-brand);box-shadow:none}
    is in the same place on every screen whatever the content does. */
 .bw-savebar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:var(--bw-space-7);padding:var(--bw-space-7) var(--bw-pad);background:var(--bw-surface-card);border-top:1px solid var(--bw-border);box-shadow:var(--bw-shadow-bar)}
 /* The buttons keep their size and wrap onto their own row when they do not fit. The
-   hint takes the rest of its row, or a whole row of its own on a phone, on one line
-   cut short with an ellipsis, so it stays readable and the bar is never taller than
-   a few rows. */
+   hint takes the rest of its row, or a whole row of its own on a phone, and wraps onto
+   more lines rather than being cut short, so a long status such as the name of the tab
+   with unsaved changes is always readable in full. */
 .bw-savebar>*{flex:none}
-.bw-savebar__hint{flex:1 1 12rem;min-width:0;margin:0 auto 0 0;font-size:var(--bw-size-body);color:var(--bw-text-muted);display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bw-savebar__hint{flex:1 1 12rem;min-width:0;margin:0 auto 0 0;font-size:var(--bw-size-body);color:var(--bw-text-muted);display:block;overflow-wrap:anywhere}
 .bw-savebar__hint>.bw-icon{vertical-align:middle;margin-right:var(--bw-space-4)}
+@media (max-width:600px){.bw-savebar__hint{flex-basis:100%}}
 
 /* A fixed bar is out of the flow, so the page has to keep its own room for it —
    otherwise the last card on a long screen sits underneath the bar and cannot
-   be scrolled clear of it. Only pages that actually carry a bar pay for it. */
-.bw-page:has(.bw-savebar){padding-bottom:var(--bw-savebar-h)}
-/* The room the page keeps depends on how many rows the bar can take. On a phone the
-   hint has a row to itself and the buttons take up to two more: three rows. Up to
-   782px the buttons can still wrap, so two rows. Wider, it is one. */
-@media (max-width:782px){.bw-page:has(.bw-savebar){padding-bottom:calc(var(--bw-savebar-h) + var(--bw-control-h) + var(--bw-space-7))}}
-@media (max-width:600px){.bw-page:has(.bw-savebar){padding-bottom:calc(var(--bw-savebar-h) + 2 * (var(--bw-control-h) + var(--bw-space-7)))}.bw-savebar__hint{flex-basis:100%}}
+   be scrolled clear of it. Only pages that actually carry a bar pay for it.
+
+   The room has to be the bar's real height, and that changes with the window, the
+   admin menu, the number of buttons and how many lines the hint takes. The bar's
+   own script (SaveBar.jsx, the page editor) measures it and sets --bw-savebar-live
+   on the page, and the page keeps exactly that. A bar drawn without a script cannot
+   report its height, so it falls back to a guess that errs on the tall side: one row
+   on a wide window, two once the window (less WordPress's menu) is narrow enough for
+   the buttons to wrap, and three, with a longer hint, on a phone. */
+.bw-page:has(.bw-savebar){padding-bottom:var(--bw-savebar-live,var(--bw-savebar-h))}
+@media (max-width:1100px){.bw-page:has(.bw-savebar){padding-bottom:var(--bw-savebar-live,calc(var(--bw-savebar-h) + var(--bw-control-h) + var(--bw-space-7)))}}
+@media (max-width:600px){.bw-page:has(.bw-savebar){padding-bottom:var(--bw-savebar-live,calc(var(--bw-savebar-h) + 2 * (var(--bw-control-h) + var(--bw-space-7)) + 3em))}}
 
 /* Inside wp-admin the window is not the content column: the admin menu owns the
    left of it, at 160px, 36px once folded, and nothing at all on a phone where
