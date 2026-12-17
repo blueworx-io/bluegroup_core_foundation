@@ -4,7 +4,7 @@
  *
  * WordPress cleans everything such a login saves, the whole page and not only
  * what changed. The theme's Client Admin is one. Run by
- * page-lock-cleaned-saves.spec.js against the test site, from the command line
+ * page-lock-spectra.spec.js against the test site, from the command line
  * only: php page-lock-cleaned-saves.php <path to wp-load.php>. Prints one line
  * of JSON: the checks that failed.
  */
@@ -21,6 +21,10 @@ add_role( 'bw_test_cleaned', 'Cleaned', $caps );
 $made   = wp_insert_user( array( 'user_login' => 'bw-cleaned-' . wp_rand(), 'user_pass' => wp_generate_password(), 'role' => 'bw_test_cleaned' ) );
 $admin  = (int) get_users( array( 'role' => 'administrator', 'number' => 1, 'fields' => 'ID' ) )[0];
 $failed = array();
+// Spectra cleans such a save too, so it has to be on.
+if ( ! in_array( 'spectra-blocks/spectra-blocks.php', (array) get_option( 'active_plugins' ), true ) ) {
+	$failed[] = 'Spectra Blocks is not active';
+}
 
 $as = function ( $user ) {
 	wp_set_current_user( $user );
@@ -62,6 +66,10 @@ $saved = array(
 	'custom CSS'                    => $words( 'Old', array( 'spectraCustomCSS' => 'a > b{color:red}' ) ),
 	'a drawing in a setting'        => $words( 'Old', array( 'icon' => $svg ) ),
 	'a drawing beside the words'    => '<!-- wp:uagb/info-box {"block_id":"a1"} --><div class="b">' . $svg . '<p class="t">Old</p></div><!-- /wp:uagb/info-box -->',
+	'a setting Spectra checks'      => $words( 'Old', array( 'htmlAttributes' => array( array( 'attribute' => 'aria-label', 'value' => 'Terms & Conditions' ) ) ) ),
+	'custom JavaScript'             => $words( 'Old', array( 'spectraCustomJS' => 'a => a && a.focus()' ) ) . '<!-- wp:paragraph --><p>Old</p><!-- /wp:paragraph -->',
+	'CSS on a standard block'       => '<!-- wp:paragraph {"style":{"css":"color:red;"}} --><p>Old</p><!-- /wp:paragraph -->',
+	'a script in the same markup'   => '<!-- wp:html --><p>Old</p><script>if (1 < 2) { a("<b>"); }</script><iframe src="https://example.test/map?a=1&b=2"></iframe><!-- /wp:html -->',
 	'custom HTML beside the words'  => $svg . $html . $words( "Old $mark" ),
 );
 foreach ( $saved as $what => $built ) {
@@ -79,12 +87,16 @@ $never = array(
 	'an event in the words'           => array( $words( "Old $mark" ), $words( "New $mark<b onclick=\"evil()\">x</b>" ) ),
 	'a changed script'                => array( $html . $words( 'Old' ), str_replace( 'a = 1', 'evil()', $html ) . $words( 'New' ) ),
 	'a drawing used to break a tag'   => array( $words( "Old $svg" ), $words( 'New <a title="' . $svg . '" onclick="evil()">k</a>' ) ),
+	'a tag copied out of a script'    => array( '<!-- wp:html --><script>var t = \'<img src=x onclick="run()">\';</script><!-- /wp:html --><!-- wp:html --><p>Old</p><!-- /wp:html -->', '<!-- wp:html --><script>var t = \'<img src=x onclick="run()">\';</script><!-- /wp:html --><!-- wp:html --><p>New</p><img src=x onclick="run()"><!-- /wp:html -->' ),
+	'a tag copied out of a comment'   => array( '<!-- wp:html --><!-- <a href="#" onclick="run()">x</a> --><p>Old</p><!-- /wp:html -->', '<!-- wp:html --><p>New</p><a href="#" onclick="run()">x</a><!-- /wp:html -->' ),
+	'a tag copied out of a value'     => array( '<!-- wp:html --><p title="> <b onclick=run()> ">Old</p><!-- /wp:html -->', '<!-- wp:html --><p>New</p><b onclick=run()><!-- /wp:html -->' ),
 	'a setting copied into the words' => array( $words( 'Old', array( 'spectraCustomCSS' => $css ) ), $words( 'New ' . $css, array( 'spectraCustomCSS' => $css ) ) ),
 );
 foreach ( $never as $what => $pair ) {
 	list( , $stored ) = $save( $pair[0], $pair[1] );
 	foreach ( parse_blocks( $stored ) as $block ) {
 		$shown = ( isset( $block['attrs']['text'] ) ? $block['attrs']['text'] : '' ) . $block['innerHTML'];
+		$shown = preg_replace( '#<script>var t.*?</script>|<!-- <a.*?-->|title="[^"]*"#', '', $shown );
 		if ( preg_match( '#<script[^>]*>[^<]*evil|<[^>]*\sonclick=#', $shown ) ) {
 			$failed[] = "$what: $stored";
 		}
@@ -95,6 +107,14 @@ foreach ( $never as $what => $pair ) {
 list( $status, $stored ) = $save( $words( 'Old <mark style="color:rgba(1, 2, 3, 0.5)">x</mark>' ), $words( 'New <mark  style="color:rgba(1, 2, 3, 0.5)">x</mark>' ) );
 if ( 403 !== $status && false === strpos( $stored, 'New' ) ) {
 	$failed[] = "dropped in silence: $status $stored";
+}
+
+// A small save cannot tie the site up.
+$many  = '<!-- wp:html -->' . $svg . '<p>Old</p><!-- /wp:html -->';
+$start = microtime( true );
+$save( $many, str_replace( 'Old', str_repeat( '<svg x>', 4000 ), $many ) );
+if ( microtime( true ) - $start > 20 ) {
+	$failed[] = 'slow: ' . round( microtime( true ) - $start ) . ' seconds';
 }
 
 require_once ABSPATH . 'wp-admin/includes/user.php';

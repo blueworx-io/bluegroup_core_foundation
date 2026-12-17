@@ -361,7 +361,11 @@ final class Lock {
 		add_filter( 'add_post_metadata', array( self::class, 'guard_meta' ), 10, 3 );
 		add_filter( 'update_post_metadata', array( self::class, 'guard_meta' ), 10, 3 );
 		add_filter( 'delete_post_metadata', array( self::class, 'guard_meta' ), 10, 3 );
-		add_filter( 'wp_insert_post_data', array( self::class, 'insert_guard' ), 10, 3 );
+		// First of all: Spectra drops a setting here when it is not exactly as stored, so it has to be put back before that.
+		add_filter( 'wp_insert_post_data', array( self::class, 'put_back' ), 1, 3 );
+		add_filter( 'wp_insert_post_data', array( self::class, 'insert_guard' ), 10, 2 );
+		// Spectra compares a page with what is stored, but a copy of one with nothing, so it drops the setting whatever it says.
+		add_filter( 'wp_insert_post_data', array( self::class, 'put_back_in_copy' ), 20, 3 );
 		add_action( 'wp_insert_post', array( self::class, 'lock_new_page' ), 10, 3 );
 		add_action( 'load-revision.php', array( self::class, 'check_restore' ) );
 		add_filter( 'redirect_post_location', array( self::class, 'redirect_post_location' ), 10, 2 );
@@ -3926,11 +3930,19 @@ final class Lock {
 		if ( in_array( $sent, $here, true ) ) {
 			return $sent;
 		}
-		if ( is_array( $sent ) && is_array( $clean ) && array_keys( $sent ) === array_keys( $clean ) ) {
-			foreach ( $clean as $key => $value ) {
-				$clean[ $key ] = self::value_as_built( $sent[ $key ], $value, $place . '/' . ( is_int( $key ) ? '*' : $key ), $known );
+		if ( is_array( $sent ) && is_array( $clean ) ) {
+			$out = array();
+			foreach ( $sent as $key => $value ) {
+				$at = $place . '/' . ( is_int( $key ) ? '*' : $key );
+				if ( array_key_exists( $key, $clean ) ) {
+					$out[ $key ] = self::value_as_built( $value, $clean[ $key ], $at, $known );
+				} elseif ( isset( $known[ $at ] ) && in_array( $value, $known[ $at ], true ) ) {
+					// Cleaning took it out, or wrote its name another way.
+					$out[ $key ] = $value;
+					unset( $clean[ wp_kses_post( (string) $key ) ] );
+				}
 			}
-			return $clean;
+			return $out + $clean;
 		}
 		return is_string( $sent ) && is_string( $clean ) ? self::words_as_built( $sent, $clean, $here ) : $clean;
 	}
@@ -3954,20 +3966,8 @@ final class Lock {
 		$tags  = array();
 		$whole = array();
 		foreach ( $here as $value ) {
-			if ( ! is_string( $value ) || false === strpos( $value, '<' ) ) {
-				continue;
-			}
-			preg_match_all( self::PLAIN_TAG, $value, $found );
-			foreach ( $found[0] as $tag ) {
-				if ( ! preg_match( self::RAW_TEXT, $tag ) ) {
-					$tags[ $tag ] = true;
-				}
-			}
-			preg_match_all( '#<svg\b(?:(?!<svg\b|<!--).)*?</svg>#is', $value, $found );
-			foreach ( $found[0] as $svg ) {
-				if ( '' === trim( preg_replace( self::PLAIN_TAG, '', preg_replace( '#>[^<>]*<#', '><', $svg ) ) ) ) {
-					$whole[ $svg ] = true;
-				}
+			if ( is_string( $value ) && false !== strpos( $value, '<' ) ) {
+				self::list_markup( $value, $tags, $whole );
 			}
 		}
 		$word   = 'bwpl' . bin2hex( random_bytes( 12 ) ) . 'x';
@@ -3979,18 +3979,22 @@ final class Lock {
 		};
 		$pieces = wp_html_split( $sent );
 		$out    = '';
-		$last   = count( $pieces );
-		for ( $i = 0; $i < $last; $i++ ) {
-			$piece = $pieces[ $i ];
-			if ( 0 === stripos( $piece, '<svg' ) ) {
-				$run = '';
-				for ( $to = $i; $to < $last && false === stripos( $run, '</svg>' ); $to++ ) {
-					$run .= $pieces[ $to ];
-				}
-				if ( isset( $whole[ $run ] ) ) {
-					$out .= $keep( $run );
-					$i    = $to - 1;
-					continue;
+		$at     = 0;
+		$skip   = 0;
+		$ends   = $whole ? array_flip( self::ends_of( $pieces ) ) : array();
+		foreach ( $pieces as $piece ) {
+			$from = $at;
+			$at  += strlen( $piece );
+			if ( $from < $skip ) {
+				continue;
+			}
+			if ( $whole && preg_match( '#^<(?:svg|script|style|iframe)\b#i', $piece ) ) {
+				foreach ( $whole as $part => $yes ) {
+					if ( isset( $ends[ $from + strlen( $part ) ] ) && 0 === substr_compare( $sent, $part, $from, strlen( $part ) ) ) {
+						$out .= $keep( $part );
+						$skip = $from + strlen( $part );
+						continue 2;
+					}
 				}
 			}
 			$out .= isset( $tags[ $piece ] ) ? $keep( $piece ) : $piece;
@@ -4005,7 +4009,85 @@ final class Lock {
 				$pieces[ $i ] = strtr( $piece, $kept );
 			}
 		}
-		return implode( '', $pieces );
+		$out = implode( '', $pieces );
+		return false === strpos( $out, $word ) ? $out : $clean;
+	}
+
+	/**
+	 * Where each piece of some markup ends.
+	 *
+	 * @param string[] $pieces Pieces, in order.
+	 * @return int[]
+	 */
+	private static function ends_of( $pieces ) {
+		$at  = 0;
+		$out = array();
+		foreach ( $pieces as $piece ) {
+			$at   += strlen( $piece );
+			$out[] = $at;
+		}
+		return $out;
+	}
+
+	/**
+	 * Lists the tags in some markup, and its drawings, scripts, styles and frames whole.
+	 *
+	 * Only what a browser reads as markup. A tag written inside a script, a
+	 * comment or a quoted value does nothing there, so it is not listed: put
+	 * back somewhere else, it would start to. Reading stops at anything that
+	 * does not end.
+	 *
+	 * @param string $html  Markup on the page.
+	 * @param array  $tags  Filled in: tag => true.
+	 * @param array  $whole Filled in: element, from its start tag to its end tag => true.
+	 * @return void
+	 */
+	private static function list_markup( $html, &$tags, &$whole ) {
+		$at = 0;
+		while ( true ) {
+			$token = self::next_token( $html, $at );
+			if ( null === $token || $token['bad'] ) {
+				return;
+			}
+			$at = $token['end'];
+			if ( null === $token['name'] ) {
+				continue;
+			}
+			$name = $token['name'];
+			$tag  = substr( $html, $token['start'], $token['end'] - $token['start'] );
+			if ( preg_match( self::RAW_TEXT, $tag ) || 'svg' === $name ) {
+				if ( $token['close'] ) {
+					continue;
+				}
+				if ( 1 !== preg_match( '#</' . $name . '(?:\s[^<>]*)?>#i', $html, $end, PREG_OFFSET_CAPTURE, $at ) ) {
+					return;
+				}
+				$at   = $end[0][1] + strlen( $end[0][0] );
+				$part = substr( $html, $token['start'], $at - $token['start'] );
+				if ( 'svg' === $name ? self::is_plain_svg( $part ) : in_array( $name, array( 'script', 'style', 'iframe' ), true ) ) {
+					$whole[ $part ] = true;
+				}
+				continue;
+			}
+			// A drawing's or a formula's own tags only mean anything inside it.
+			if ( 'math' !== $name && 1 === preg_match( self::PLAIN_TAG, $tag, $plain ) && $plain[0] === $tag ) {
+				$tags[ $tag ] = true;
+			}
+		}
+	}
+
+	/**
+	 * Whether a drawing is nothing but well written tags and words, with no drawing, comment, script or style in it.
+	 *
+	 * @param string $svg From its start tag to its end tag.
+	 * @return bool
+	 */
+	private static function is_plain_svg( $svg ) {
+		if ( false !== stripos( $svg, '<svg', 4 ) || 1 === preg_match( '#<(?:script|style|foreignObject)\b|<!#i', $svg ) ) {
+			return false;
+		}
+		$left = preg_replace( self::PLAIN_TAG, '', $svg );
+		return is_string( $left ) && false === strpbrk( $left, '<>' );
 	}
 
 	/**
@@ -4041,6 +4123,42 @@ final class Lock {
 	}
 
 	/**
+	 * Puts back what cleaning changed of a locked page that the person did not touch.
+	 *
+	 * @param array $data    Slashed post data about to be written, cleaned.
+	 * @param array $postarr The full post array, including ID.
+	 * @param array $sent    The same, slashed, before WordPress cleaned it.
+	 * @return array
+	 */
+	public static function put_back( $data, $postarr, $sent = array() ) {
+		if ( ! isset( $data['post_content'], $sent['post_content'] ) || $sent['post_content'] === $data['post_content'] ) {
+			return $data;
+		}
+		$page_id = isset( $postarr['ID'] ) ? (int) $postarr['ID'] : 0;
+		// A copy of a locked page (a revision or an autosave) is cleaned the same way, so it is put right the same way.
+		if ( isset( $data['post_type'], $data['post_parent'] ) && 'revision' === $data['post_type'] ) {
+			$page_id = (int) $data['post_parent'];
+		}
+		$page = $page_id && self::applies( $page_id ) ? get_post( $page_id ) : null;
+		if ( $page ) {
+			$data['post_content'] = wp_slash( self::as_built( $page->post_content, wp_unslash( $sent['post_content'] ), wp_unslash( $data['post_content'] ) ) );
+		}
+		return $data;
+	}
+
+	/**
+	 * The same again for a copy of a locked page, once Spectra has been over it.
+	 *
+	 * @param array $data    Slashed post data about to be written, cleaned.
+	 * @param array $postarr The full post array, including ID.
+	 * @param array $sent    The same, slashed, before WordPress cleaned it.
+	 * @return array
+	 */
+	public static function put_back_in_copy( $data, $postarr, $sent = array() ) {
+		return isset( $data['post_type'] ) && 'revision' === $data['post_type'] ? self::put_back( $data, $postarr, $sent ) : $data;
+	}
+
+	/**
 	 * Keeps a locked page's content on any save that is not REST, and takes the
 	 * section ids off any page as it is saved.
 	 *
@@ -4049,25 +4167,14 @@ final class Lock {
 	 *
 	 * @param array $data    Slashed post data about to be written.
 	 * @param array $postarr The full post array, including ID.
-	 * @param array $sent    Optional. The same, slashed, before WordPress cleaned it.
 	 * @return array
 	 */
-	public static function insert_guard( $data, $postarr, $sent = array() ) {
+	public static function insert_guard( $data, $postarr ) {
 		$post_id = isset( $postarr['ID'] ) ? (int) $postarr['ID'] : 0;
 		if ( ! isset( $data['post_content'] ) ) {
 			return $data;
 		}
 		$content = wp_unslash( $data['post_content'] );
-		// A copy of a locked page (a revision or an autosave) is cleaned the same way, so it is put right the same way.
-		$page_id = ! $post_id && isset( $data['post_type'], $data['post_parent'] ) && 'revision' === $data['post_type'] ? (int) $data['post_parent'] : $post_id;
-		if ( $page_id && isset( $sent['post_content'] ) && $sent['post_content'] !== $data['post_content'] && self::applies( $page_id ) ) {
-			$page = get_post( $page_id );
-			$kept = $page ? self::as_built( $page->post_content, wp_unslash( $sent['post_content'] ), $content ) : $content;
-			if ( $kept !== $content ) {
-				$content              = $kept;
-				$data['post_content'] = wp_slash( $kept );
-			}
-		}
 		if ( $post_id && self::applies( $post_id ) ) {
 			$existing = get_post( $post_id );
 			$why      = $existing ? self::reason( $existing->post_content, $content ) : '';
