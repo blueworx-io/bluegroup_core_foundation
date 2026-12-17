@@ -237,7 +237,7 @@ final class Lock {
 	/**
 	 * Content settings shown exactly as typed, so angle brackets in them are words and never markup.
 	 */
-	const PLAIN_ATTRS = array( 'alt', 'accessibilityLabel', 'ariaLabel', 'hoverIconAriaLabel' );
+	const PLAIN_ATTRS = array( 'alt', 'accessibilityLabel', 'ariaLabel', 'hoverIconAriaLabel', 'address', 'prefix', 'suffix' );
 
 	/**
 	 * A block's own id, which Spectra's styles are matched to. Its editor fills one
@@ -854,9 +854,14 @@ final class Lock {
 		$now = array();
 		self::list_ids( self::read( $before ), '', $was );
 		self::list_ids( self::read( $after ), '', $now );
-		$added = array();
+		$added      = array();
+		$namespaces = self::style_namespaces();
+		$content    = self::content_attributes();
 		foreach ( $now as $id => $node ) {
 			$id = (string) $id;
+			if ( ! in_array( strstr( $node['name'], '/', true ), $namespaces, true ) ) {
+				continue;
+			}
 			if ( ! isset( self::EDITOR_ADDS[ $node['name'] ], $was[ $id ] ) || $was[ $id ]['name'] !== $node['name'] ) {
 				continue;
 			}
@@ -865,7 +870,7 @@ final class Lock {
 					continue 2;
 				}
 			}
-			$added[ $id ] = array_diff_key( self::EDITOR_ADDS[ $node['name'] ], (array) json_decode( $was[ $id ]['attrs'], true ) );
+			$added[ $id ] = array_diff_key( self::EDITOR_ADDS[ $node['name'] ], (array) json_decode( $was[ $id ]['attrs'], true ), array_flip( self::may_change( $node['name'], $content ) ) );
 		}
 		return self::each_block(
 			$after,
@@ -3803,12 +3808,8 @@ final class Lock {
 	public static function section_blocks( $names, $content = '' ) {
 		$own        = apply_filters( 'blueworx_page_lock_section_namespaces', self::OWN_NAMESPACES );
 		$namespaces = array_merge( self::APPROVED_NAMESPACES, (array) $own );
-		$items      = array();
-		foreach ( self::lists() as $list => $its ) {
-			if ( false !== strpos( (string) $content, '<!-- wp:' . $list . ' ' ) ) {
-				$items = array_merge( $items, $its );
-			}
-		}
+		$on_page    = array_column( self::inside( self::read( (string) $content ) ), 'name' );
+		$items      = array_merge( array(), ...array_values( array_intersect_key( self::lists(), array_flip( $on_page ) ) ) );
 		$out        = array();
 		foreach ( (array) $names as $name ) {
 			$name      = (string) $name;

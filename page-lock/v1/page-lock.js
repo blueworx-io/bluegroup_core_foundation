@@ -174,10 +174,22 @@
 				out.push( 'hoverIconAriaLabel' );
 			}
 		}
-		if ( has.accessibilityLabel && a.accessibilityMode && 'decorative' !== a.accessibilityMode ) {
+		if ( has.accessibilityLabel && ( 'svg' === a.accessibilityMode || 'image' === a.accessibilityMode ) ) {
 			out.push( 'accessibilityLabel' );
 		}
 		return out;
+	}
+
+	// A label is kept as HTML: angle brackets are stored as entities, or WordPress
+	// would take the words in them out. A button's text can have formatting too,
+	// which nobody hears, so only its words are shown.
+	function labelWords( setting, value ) {
+		var box = document.createElement( 'text' === setting ? 'template' : 'textarea' );
+		box.innerHTML = value || '';
+		return 'text' === setting ? box.content.textContent : box.value;
+	}
+	function labelHtml( words ) {
+		return words.replace( /</g, '&lt;' ).replace( />/g, '&gt;' );
 	}
 
 	// One line of content that Spectra offers only in the sidebar, such as a map's address.
@@ -204,10 +216,10 @@
 							__nextHasNoMarginBottom: true,
 							__next40pxDefaultSize: true,
 							label: props.label,
-							value: props.block.attributes[ props.setting ] || '',
+							value: props.isLabel ? labelWords( props.setting, props.block.attributes[ props.setting ] ) : props.block.attributes[ props.setting ] || '',
 							onChange: function ( value ) {
 								var next = {};
-								next[ props.setting ] = value;
+								next[ props.setting ] = props.isLabel ? labelHtml( value ) : value;
 								props.block.setAttributes( next );
 							},
 						} )
@@ -232,7 +244,7 @@
 					props.isSelected && /\/google-map$/.test( props.name ) ? h( TextControl, { block: props, setting: 'address', icon: 'location', label: config.copy.address } ) : null,
 					labels.map( function ( setting ) {
 						var hover = 'hoverIconAriaLabel' === setting;
-						return h( TextControl, { key: setting, block: props, setting: setting, icon: hover ? 'universal-access' : 'universal-access-alt', label: hover ? config.copy.hoverLabel : config.copy.readerLabel } );
+						return h( TextControl, { key: setting, isLabel: true, block: props, setting: setting, icon: hover ? 'universal-access' : 'universal-access-alt', label: hover ? config.copy.hoverLabel : config.copy.readerLabel } );
 					} ),
 					props.isSelected ? h( VisibilityControl, props ) : null
 				);

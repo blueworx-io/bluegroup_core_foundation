@@ -106,6 +106,7 @@ final class PageLockApprovedBlocksTest extends TestCase {
 		};
 		$this->assertSame( [ 'core/paragraph' ], $offered( '' ) );
 		$this->assertSame( [ 'core/paragraph', 'uagb/icon-list-child' ], $offered( '<!-- wp:uagb/icon-list {"block_id":"a"} --><!-- /wp:uagb/icon-list -->' ) );
+		$this->assertSame( [ 'core/paragraph', 'uagb/icon-list-child' ], $offered( "<!-- wp:group --><div><!-- wp:uagb/icon-list\n{\"block_id\":\"a\"} --><!-- /wp:uagb/icon-list --></div><!-- /wp:group -->" ), 'written over two lines, inside another block' );
 	}
 
 	public function test_a_name_with_no_namespace_is_never_offered(): void {

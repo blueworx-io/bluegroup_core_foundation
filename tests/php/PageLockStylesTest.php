@@ -556,6 +556,16 @@ final class PageLockStylesTest extends TestCase {
 		$this->assertSame( $now, $this->stored( '<!-- wp:spectra/container --><div></div><!-- /wp:spectra/container -->', $now ) );
 	}
 
+	public function test_a_width_stays_where_the_site_lets_clients_choose_one(): void {
+		$was = '<!-- wp:spectra/container --><div></div><!-- /wp:spectra/container -->';
+		$now = '<!-- wp:spectra/container {"align":"full","isBlockRootParent":true} --><div></div><!-- /wp:spectra/container -->';
+		$GLOBALS['bwpe_stub']['filters']['blueworx_page_lock_content_attributes'] = [ 'text', 'align' ];
+		$this->assertStringContainsString( '"align":"full"', $this->stored( $was, $now ), 'width named as content' );
+		unset( $GLOBALS['bwpe_stub']['filters']['blueworx_page_lock_content_attributes'] );
+		$GLOBALS['bwpe_stub']['filters']['blueworx_page_lock_style_namespaces'] = [ 'uagb' ];
+		$this->assertSame( $now, $this->stored( $was, $now ), 'Spectra not style locked' );
+	}
+
 	// Layout written into the words.
 
 	public function test_layout_elements_cannot_be_written_into_a_text_setting(): void {
@@ -571,7 +581,7 @@ final class PageLockStylesTest extends TestCase {
 
 	public function test_angle_brackets_in_a_label_or_alt_text_are_only_words(): void {
 		// A label or alt text is shown as typed, so angle brackets in it are only words.
-		foreach ( [ 'ariaLabel', 'hoverIconAriaLabel', 'accessibilityLabel', 'alt' ] as $key ) {
+		foreach ( [ 'ariaLabel', 'hoverIconAriaLabel', 'accessibilityLabel', 'alt', 'address', 'prefix', 'suffix' ] as $key ) {
 			$label = static function ( $words ) use ( $key ) {
 				return '<!-- wp:spectra/button ' . json_encode( [ $key => $words ] ) . ' /-->';
 			};
