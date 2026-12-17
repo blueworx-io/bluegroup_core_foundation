@@ -569,6 +569,16 @@ final class PageLockStylesTest extends TestCase {
 		$this->assertFalse( Lock::refuses( self::text( 'One two' ), self::text( '<strong>One</strong><br><em>two</em> <a href="/x" target="_blank" rel="noopener">three</a> <sup>4</sup> <code>five</code>' ) ) );
 	}
 
+	public function test_angle_brackets_in_a_label_or_alt_text_are_only_words(): void {
+		// A label or alt text is shown as typed, so angle brackets in it are only words.
+		foreach ( [ 'ariaLabel', 'hoverIconAriaLabel', 'accessibilityLabel', 'alt' ] as $key ) {
+			$label = static function ( $words ) use ( $key ) {
+				return '<!-- wp:spectra/button ' . json_encode( [ $key => $words ] ) . ' /-->';
+			};
+			$this->assertFalse( Lock::refuses( $label( 'Press Enter' ), $label( 'Press <Enter> in the <table>' ) ), $key );
+		}
+	}
+
 	public function test_layout_already_in_a_text_setting_stays_where_it_is(): void {
 		$was = self::text( '<h2>One</h2>two' );
 		$this->assertFalse( Lock::refuses( $was, self::text( '<h2>One more</h2>two' ) ), 'words in it' );

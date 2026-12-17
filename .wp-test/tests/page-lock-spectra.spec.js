@@ -437,7 +437,7 @@ test('a client can change a map address from the toolbar, and is not offered a n
 test('a section a tool built narrow stays narrow after a client edits its words', async ({ page, browser }) => {
   test.setTimeout(300000);
   const headers = { 'X-WP-Nonce': await nonceFor(page) };
-  const content = '<!-- wp:spectra/container {"variationSelected":true} -->\n<!-- wp:spectra/content {"text":"Narrow words"} /-->\n\n<!-- wp:spectra/button {"text":"Go","showText":false,"icon":"circle-check","showIconOnHover":true,"hoverIcon":"circle-check","hoverIconAriaLabel":"Old label"} /-->\n<!-- /wp:spectra/container -->\n\n'
+  const content = '<!-- wp:spectra/container {"variationSelected":true} -->\n<!-- wp:spectra/content {"text":"Narrow words"} /-->\n\n<!-- wp:spectra/button {"text":"Go","linkURL":"https://example.com/","showText":false,"icon":"circle-check","showIconOnHover":true,"hoverIcon":"circle-check","hoverIconAriaLabel":"Old label"} /-->\n<!-- /wp:spectra/container -->\n\n'
     + '<!-- wp:group -->\n<div class="wp-block-group"><!-- wp:spectra/container {"variationSelected":true} -->\n<!-- wp:spectra/content {"text":"Grouped words"} /-->\n<!-- /wp:spectra/container --></div>\n<!-- /wp:group -->';
   const made = await page.request.post('/wp-json/wp/v2/pages', { headers, data: { title: `Spectra narrow ${Date.now()}`, status: 'publish', content } });
   expect(made.ok(), await made.text()).toBeTruthy();
@@ -481,8 +481,11 @@ test('a section a tool built narrow stays narrow after a client edits its words'
 
   // A button that is only an icon: its screen-reader label is content.
   await toolbarOf('spectra/button');
-  await cp.getByRole('button', { name: 'Label for screen readers' }).click();
-  await cp.getByRole('textbox', { name: 'Label for screen readers' }).fill('New label');
+  for (const [name, words] of [['Label for screen readers', 'Read the guide'], ['Label for screen readers on hover', 'New label']]) {
+    await cp.getByRole('button', { name, exact: true }).click();
+    await cp.getByRole('textbox', { name, exact: true }).fill(words);
+    await cp.getByRole('button', { name, exact: true }).click();
+  }
 
   const saved = await cp.evaluate(async () => {
     const find = (blocks) => blocks.flatMap((b) => [b, ...find(b.innerBlocks)]);
@@ -503,5 +506,6 @@ test('a section a tool built narrow stays narrow after a client edits its words'
   expect(raw).not.toContain('"align"');
   expect(raw).not.toContain('isBlockRootParent');
   expect(await widths(), 'the page looks as it was built').toEqual(before);
+  await expect(page.getByRole('link', { name: 'Read the guide', exact: true }), 'what the published button announces').toBeVisible();
   expect(pageErrors).toEqual([]);
 });

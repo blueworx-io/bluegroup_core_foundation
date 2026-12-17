@@ -152,22 +152,32 @@
 		return null;
 	}
 
-	// The setting that names a block for screen readers, where Spectra would offer
-	// one in the sidebar: a button that is only an icon, or an icon that is not decoration.
-	function labelSetting( props ) {
+	// The settings that name a block for screen readers where nothing on the page
+	// shows them: a button that is only an icon, or an icon that is not decoration.
+	// Spectra reads out such a button's own text unless it has a label setting, or
+	// a label written into its HTML attributes, which is not the client's to change.
+	function labelSettings( props ) {
 		var a = props.attributes;
 		var type = wp.blocks && wp.blocks.getBlockType( props.name );
 		var has = ( type && type.attributes ) || {};
-		if ( has.hoverIconAriaLabel && a.showIconOnHover && a.hoverIcon && ! a.showText ) {
-			return 'hoverIconAriaLabel';
-		}
-		if ( has.ariaLabel && has.showText && ! a.showText ) {
-			return 'ariaLabel';
+		var written = ( Array.isArray( a.htmlAttributes ) ? a.htmlAttributes : [] ).some( function ( row ) {
+			return row && 'aria-label' === String( row.attribute || '' ).trim().toLowerCase() && String( row.value || '' ).trim();
+		} );
+		var out = [];
+		if ( has.showText && ! a.showText ) {
+			if ( has.ariaLabel ) {
+				out.push( 'ariaLabel' );
+			} else if ( has.text && ! written ) {
+				out.push( 'text' );
+			}
+			if ( has.hoverIconAriaLabel && a.showIconOnHover && a.hoverIcon ) {
+				out.push( 'hoverIconAriaLabel' );
+			}
 		}
 		if ( has.accessibilityLabel && a.accessibilityMode && 'decorative' !== a.accessibilityMode ) {
-			return 'accessibilityLabel';
+			out.push( 'accessibilityLabel' );
 		}
-		return '';
+		return out;
 	}
 
 	// One line of content that Spectra offers only in the sidebar, such as a map's address.
@@ -213,14 +223,17 @@
 				if ( ! hidingStyles || ! keepsStyle( props.name ) ) {
 					return h( BlockEdit, props );
 				}
-				var setting = props.isSelected ? labelSetting( props ) : '';
+				var labels = props.isSelected ? labelSettings( props ) : [];
 				return h(
 					wp.element.Fragment,
 					null,
 					h( BlockEdit, props ),
 					'spectra/container' === props.name ? h( KeepWidth, props ) : null,
 					props.isSelected && /\/google-map$/.test( props.name ) ? h( TextControl, { block: props, setting: 'address', icon: 'location', label: config.copy.address } ) : null,
-					setting ? h( TextControl, { block: props, setting: setting, icon: 'universal-access-alt', label: config.copy.readerLabel } ) : null,
+					labels.map( function ( setting ) {
+						var hover = 'hoverIconAriaLabel' === setting;
+						return h( TextControl, { key: setting, block: props, setting: setting, icon: hover ? 'universal-access' : 'universal-access-alt', label: hover ? config.copy.hoverLabel : config.copy.readerLabel } );
+					} ),
 					props.isSelected ? h( VisibilityControl, props ) : null
 				);
 			};

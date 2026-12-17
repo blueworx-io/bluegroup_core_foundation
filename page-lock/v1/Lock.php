@@ -235,6 +235,11 @@ final class Lock {
 	);
 
 	/**
+	 * Content settings shown exactly as typed, so angle brackets in them are words and never markup.
+	 */
+	const PLAIN_ATTRS = array( 'alt', 'accessibilityLabel', 'ariaLabel', 'hoverIconAriaLabel' );
+
+	/**
 	 * A block's own id, which Spectra's styles are matched to. Its editor fills one
 	 * in when it opens a block saved without, so a page written by a tool is not
 	 * refused the first time a client saves it; an id the block already has cannot
@@ -942,7 +947,7 @@ final class Lock {
 	private static function recolours_words( $was, $now, $content ) {
 		$was = (array) json_decode( $was, true );
 		$now = (array) json_decode( $now, true );
-		foreach ( $content as $key ) {
+		foreach ( array_diff( $content, self::PLAIN_ATTRS ) as $key ) {
 			if ( ! isset( $was[ $key ], $now[ $key ] ) || ! is_string( $was[ $key ] ) || ! is_string( $now[ $key ] ) || $was[ $key ] === $now[ $key ] ) {
 				continue;
 			}
@@ -1007,7 +1012,7 @@ final class Lock {
 	 */
 	private static function text_styles( $attrs, $content ) {
 		$out  = array();
-		$text = array_intersect_key( (array) json_decode( $attrs, true ), array_flip( $content ) );
+		$text = array_intersect_key( (array) json_decode( $attrs, true ), array_flip( array_diff( $content, self::PLAIN_ATTRS ) ) );
 		unset( $text['metadata'] );
 		foreach ( $text as $value ) {
 			if ( ! is_string( $value ) || false === strpos( $value, '<' ) ) {
@@ -3788,15 +3793,22 @@ final class Lock {
 	 * SureForms, and the site's own blocks. The site's own namespaces are
 	 * `bwx` and `blueworx` unless the site names them with the
 	 * `blueworx_page_lock_section_namespaces` filter. The items of a list the lock
-	 * frees are offered whatever their namespace, or nobody could add one.
+	 * frees are offered whatever their namespace, or nobody could add one, but
+	 * only on a page that already has that list.
 	 *
-	 * @param string[] $names Every registered block name.
+	 * @param string[] $names   Every registered block name.
+	 * @param string   $content The page's content.
 	 * @return string[]
 	 */
-	public static function section_blocks( $names ) {
+	public static function section_blocks( $names, $content = '' ) {
 		$own        = apply_filters( 'blueworx_page_lock_section_namespaces', self::OWN_NAMESPACES );
 		$namespaces = array_merge( self::APPROVED_NAMESPACES, (array) $own );
-		$items      = array_merge( array(), ...array_values( self::lists() ) );
+		$items      = array();
+		foreach ( self::lists() as $list => $its ) {
+			if ( false !== strpos( (string) $content, '<!-- wp:' . $list . ' ' ) ) {
+				$items = array_merge( $items, $its );
+			}
+		}
 		$out        = array();
 		foreach ( (array) $names as $name ) {
 			$name      = (string) $name;
@@ -3820,7 +3832,7 @@ final class Lock {
 			return $allowed;
 		}
 		$names    = array_keys( \WP_Block_Type_Registry::get_instance()->get_all_registered() );
-		$approved = self::section_blocks( $names );
+		$approved = self::section_blocks( $names, $context->post->post_content );
 		if ( is_array( $allowed ) ) {
 			$approved = array_values( array_intersect( $approved, $allowed ) );
 		}
@@ -3881,6 +3893,7 @@ final class Lock {
 					'locked'   => __( 'This page is locked. You can change its words, images and links, but not add, move or remove sections.', 'blueworx-page-lock' ),
 					'address'     => __( 'Map address', 'blueworx-page-lock' ),
 					'readerLabel' => __( 'Label for screen readers', 'blueworx-page-lock' ),
+					'hoverLabel'  => __( 'Label for screen readers on hover', 'blueworx-page-lock' ),
 					'visibility'  => __( 'Show or hide', 'blueworx-page-lock' ),
 					'hideDesktop' => __( 'Hide on desktop', 'blueworx-page-lock' ),
 					'hideTablet'  => __( 'Hide on tablet', 'blueworx-page-lock' ),
