@@ -158,9 +158,22 @@ remove or unlock sections, so the design cannot be broken.
 This keeps the fast build order and protects the layout. It replaces the
 18 Nov rule that client pages are built only from our own section blocks.
 
-**Not done yet:** the lock was made for our own section blocks and today gives
-a client only the site's own sections. It has to be updated and tested so it
-works on pages built from standard and Spectra blocks.
+The lock offers a client the approved blocks: standard WordPress blocks,
+Spectra, SureForms and the site's own. They can change words, links, images,
+alt text and show or hide, and add or remove list items. Adding, moving or
+removing buttons, cards or columns is refused.
+
+**Spectra blocks (page lock 1.2.0).** A client keeps a Spectra block's words,
+links, images, alt text and show/hide, but a save that changes its colours,
+spacing, fonts or layout is refused, and the editor hides the block's settings
+sidebar so the controls are not offered (Luke, 14 Dec: both). Administrators can
+change anything. A setting counts as style unless it is on the lock's list of
+content settings, so if a client's words on a Spectra block are ever refused,
+add the setting with the `blueworx_page_lock_content_attributes` filter.
+Free Spectra is tested in CI; Spectra Pro is checked by hand on staging.
+
+**Not done yet:** the lock does not check the style of standard WordPress
+blocks, only Spectra's.
 
 ### Site CSS
 
@@ -226,8 +239,11 @@ As of 11 Dec 2026. Strike each one through as it is fixed.
 - **The theme offers two fonts** (heading and body) and six named colours. A
   design that needs a third font (such as a monospace label font) or more named
   colours, tints or gradients needs the theme extended first.
-- **The page lock does not cover Spectra blocks yet.** See "Lock the page
-  after the build" above.
+- **The page lock covers Spectra's style, not standard blocks'.** See "Lock the
+  page after the build" above.
+- **The page lock covers Spectra blocks by name (`spectra/`).** If a Spectra
+  block is missing from the client's block list, check its namespace and add it
+  with the `blueworx_page_lock_section_namespaces` filter.
 - **Nobody sees the page through the MCP.** A person checks the result in the
   editor (no "unexpected content" warnings) and on mobile before it is
   published.

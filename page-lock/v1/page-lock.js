@@ -3,8 +3,11 @@
  *
  * Administrators get a Locked switch in the page tab. Everyone else, on a
  * locked page, sees a plain line saying what they can still change, and the
- * page structure panel opens so they can jump to any section. Plain
- * JavaScript on the React WordPress already loads: no build step.
+ * page structure panel opens so they can jump to any section. Once the page
+ * has its layout, the settings sidebar of a Spectra block is hidden for them
+ * too, apart from a toolbar button to show or hide it: its colours, spacing, fonts and
+ * layout would be refused by the server.
+ * Plain JavaScript on the React WordPress already loads: no build step.
  */
 ( function () {
 	'use strict';
@@ -35,13 +38,162 @@
 		}
 	}
 
+	// Whether a block is one of the blocks whose style the lock keeps as built.
+	function keepsStyle( name ) {
+		var namespace = String( name || '' ).split( '/' )[ 0 ];
+		return ( config.styleBlocks || [] ).indexOf( namespace ) !== -1;
+	}
+
+	// While one of those blocks is selected, the body says so, and the sheet
+	// the server adds hides the block's settings sidebar. The server refuses
+	// what those controls change, so there is nothing to offer.
+	var hidingStyles = !! config.hideStyles;
+	var styleClass = 'blueworx-page-lock-hide-styles';
+
+	function watchSelection() {
+		if ( ! hidingStyles ) {
+			return;
+		}
+		// Spectra's own button for turning text into a heading, named in the
+		// person's language. The server keeps the tag as built.
+		if ( wp.i18n ) {
+			var tagButton = document.createElement( 'style' );
+			tagButton.textContent = 'body.' + styleClass + ' .block-editor-block-toolbar [aria-label=' + JSON.stringify( wp.i18n.__( 'Change HTML tag', 'spectra-blocks' ) ) + ']{display:none!important}';
+			document.head.appendChild( tagButton );
+		}
+		var last = null;
+		wp.data.subscribe( function () {
+			var blockEditor = wp.data.select( 'core/block-editor' );
+			var id = blockEditor.getSelectedBlockClientId();
+			var name = id ? blockEditor.getBlockName( id ) : '';
+			var hide = keepsStyle( name );
+			if ( hide !== last ) {
+				last = hide;
+				document.body.classList.toggle( styleClass, hide );
+			}
+		} );
+	}
+
+	// Showing and hiding a block is still theirs to change, so a button in the
+	// block's own toolbar offers it while the rest of the sidebar is hidden.
+	// Spectra 3 keeps it in responsiveConditions; its older blocks in three
+	// flags of their own.
+	function VisibilityControl( props ) {
+		var legacy = String( props.name ).split( '/' )[ 0 ] === 'uagb';
+		var rows = [
+			[ 'hideOnDesktop', 'UAGHideDesktop', config.copy.hideDesktop ],
+			[ 'hideOnTablet', 'UAGHideTab', config.copy.hideTablet ],
+			[ 'hideOnMobile', 'UAGHideMob', config.copy.hideMobile ],
+		];
+		var current = props.attributes.responsiveConditions || {};
+		return h(
+			wp.blockEditor.BlockControls,
+			{ group: 'other' },
+			h( wp.components.Dropdown, {
+				className: 'blueworx-page-lock-visibility',
+				popoverProps: { placement: 'bottom-start' },
+				renderToggle: function ( state ) {
+					return h( wp.components.ToolbarButton, {
+						icon: 'visibility',
+						label: config.copy.visibility,
+						onClick: state.onToggle,
+						isPressed: state.isOpen,
+						'aria-expanded': state.isOpen,
+					} );
+				},
+				renderContent: function () {
+					return h(
+						'div',
+						{ className: 'blueworx-page-lock-visibility__content', style: { padding: '12px', minWidth: '220px' } },
+						rows.map( function ( row ) {
+							return h( wp.components.ToggleControl, {
+								key: row[ 0 ],
+								__nextHasNoMarginBottom: true,
+								label: row[ 2 ],
+								checked: !! ( legacy ? props.attributes[ row[ 1 ] ] : current[ row[ 0 ] ] ),
+								onChange: function ( value ) {
+									var next = {};
+									if ( legacy ) {
+										next[ row[ 1 ] ] = !! value;
+									} else {
+										next.responsiveConditions = Object.assign( {}, current );
+										next.responsiveConditions[ row[ 0 ] ] = !! value;
+									}
+									props.setAttributes( next );
+								},
+							} );
+						} )
+					);
+				},
+			} )
+		);
+	}
+
+	// A map's address is content, and Spectra offers it only in the sidebar.
+	function AddressControl( props ) {
+		return h(
+			wp.blockEditor.BlockControls,
+			{ group: 'other' },
+			h( wp.components.Dropdown, {
+				popoverProps: { placement: 'bottom-start' },
+				renderToggle: function ( state ) {
+					return h( wp.components.ToolbarButton, {
+						icon: 'location',
+						label: config.copy.address,
+						onClick: state.onToggle,
+						isPressed: state.isOpen,
+						'aria-expanded': state.isOpen,
+					} );
+				},
+				renderContent: function () {
+					return h(
+						'div',
+						{ style: { padding: '12px', minWidth: '260px' } },
+						h( wp.components.TextControl, {
+							__nextHasNoMarginBottom: true,
+							__next40pxDefaultSize: true,
+							label: config.copy.address,
+							value: props.attributes.address || '',
+							onChange: function ( value ) {
+								props.setAttributes( { address: value } );
+							},
+						} )
+					);
+				},
+			} )
+		);
+	}
+
+	if ( wp.hooks && wp.blockEditor && wp.blockEditor.BlockControls ) {
+		wp.hooks.addFilter( 'editor.BlockEdit', 'blueworx-page-lock/visibility', function ( BlockEdit ) {
+			return function ( props ) {
+				if ( ! hidingStyles || ! props.isSelected || ! keepsStyle( props.name ) ) {
+					return h( BlockEdit, props );
+				}
+				return h(
+					wp.element.Fragment,
+					null,
+					h( BlockEdit, props ),
+					/\/google-map$/.test( props.name ) ? h( AddressControl, props ) : null,
+					h( VisibilityControl, props )
+				);
+			};
+		} );
+	}
+
 	// What the server does on the next load of a page that has its layout.
 	function lockEditor() {
 		wp.data.dispatch( 'core/editor' ).updateEditorSettings( { templateLock: 'all' } );
 		var style = document.createElement( 'style' );
-		style.textContent = config.noAddButton;
+		style.textContent = config.noAddButton + config.hideStylesCss;
 		document.head.appendChild( style );
+		if ( ! hidingStyles ) {
+			hidingStyles = true;
+			watchSelection();
+		}
 	}
+
+	watchSelection();
 
 	function PageLockPanel() {
 		var meta = wp.data.useSelect( function ( select ) {
