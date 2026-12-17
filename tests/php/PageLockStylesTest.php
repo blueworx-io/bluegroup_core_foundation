@@ -609,12 +609,15 @@ final class PageLockStylesTest extends TestCase {
 	}
 
 	public function test_a_badly_written_tag_counts_as_the_tag_wordpress_makes_of_it(): void {
-		foreach ( [ 'One <h2"x>two', 'One <h2:x>two', 'One <h2=>two', 'One < h2>two', 'One <b title="x>y <h2>two', "One <h\x002>two", 'One <span"x style="color:red">two', 'One <b style="color:red>two' ] as $words ) {
+		foreach ( [ 'One <h2"x>two', 'One <h2:x>two', 'One <h2=>two', 'One < h2>two', 'One <b title="x>y <h2>two', "One <h\x002>two", 'One <span"x style="color:red">two', 'One <b style="color:red>two', "One <!--\n> <h2 style=\"color:red\">two" ] as $words ) {
 			$this->assertTrue( Lock::refuses( self::text( 'One two' ), self::text( $words ) ), $words );
 		}
 	}
 
 	public function test_angle_brackets_round_words_that_are_no_element_are_only_words(): void {
+		foreach ( [ 'Back <- here', 'a <-> b', 'Takes <3-5 days>', 'I <3 you' ] as $words ) {
+			$this->assertFalse( Lock::refuses( self::text( 'One two' ), self::text( $words ) ), $words );
+		}
 		$this->assertFalse( Lock::refuses( '<!-- wp:spectra-pro/field {"placeholder":"Name","label":"Name"} /-->', '<!-- wp:spectra-pro/field {"placeholder":"Name <first last>","label":"Name <yours>"} /-->' ) );
 	}
 

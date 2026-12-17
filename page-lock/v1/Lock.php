@@ -1061,7 +1061,7 @@ final class Lock {
 	private static function mended_tokens( $html ) {
 		$out  = array();
 		$html = preg_replace( '/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', $html );
-		preg_match_all( '/<!--.*?(?:-->|$)|<[^>]*(?:>|$)/s', $html, $pieces );
+		preg_match_all( '%<!--.*?(?:-->|$)|</[^a-zA-Z][^>]*>|<![^>]*>|<[^>]*(?:>|$)%', $html, $pieces );
 		foreach ( $pieces[0] as $piece ) {
 			if ( ! preg_match( '/^<\s*([a-zA-Z0-9-]+)([^>]*)>?$/', $piece, $tag ) ) {
 				continue;
@@ -1094,7 +1094,7 @@ final class Lock {
 		$style = $style + array_intersect_key( $token['attrs'], array_flip( self::LAYOUT_ATTRS ) );
 		ksort( $style );
 		$name  = $token['name'];
-		$only  = isset( self::words( self::INLINE )[ $name ] ) || ( false === strpos( $name, '-' ) && ! isset( self::words( self::ELEMENTS )[ $name ] ) );
+		$only  = isset( self::words( self::INLINE )[ $name ] ) || ( ! preg_match( '/^[a-z].*-/', $name ) && ! isset( self::words( self::ELEMENTS )[ $name ] ) );
 		return $style || $whole || ! $only ? $style : null;
 	}
 
