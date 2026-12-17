@@ -490,7 +490,7 @@
         : 'Unsaved changes.';
 
     return h('div', { className: 'bw-savebar', ref: barRef },
-      h('p', { className: 'bw-savebar__hint' },
+      h('p', { className: 'bw-savebar__hint', tabIndex: 0 },
         h('i', { className: 'bw-icon', 'data-lucide': clean ? 'circle-check' : 'circle-alert' }), hint),
       h('button', { type: 'button', className: 'bw-btn bw-btn--ghost', disabled: clean || record.saving, onClick: record.discard }, 'Discard changes'),
       h('button', { type: 'button', className: 'bw-btn bw-btn--primary', disabled: clean || record.saving, onClick: record.save }, record.saving ? 'Saving…' : 'Save changes'));

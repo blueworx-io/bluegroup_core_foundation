@@ -19,7 +19,7 @@ export function SaveBar({ dirty = false, saving = false, hint, onSave, onDiscard
   const message = hint || (dirty ? 'You have unsaved changes.' : 'All changes saved.');
   return (
     <div ref={barRef} className={`bw-savebar ${className}`}>
-      <p className="bw-savebar__hint">
+      <p className="bw-savebar__hint" tabIndex={0}>
         <Icon name={dirty ? 'info' : 'circle-check'} size={16} color={dirty ? 'var(--bw-warning-deep)' : 'var(--bw-success-deep)'} />
         {message}
       </p>

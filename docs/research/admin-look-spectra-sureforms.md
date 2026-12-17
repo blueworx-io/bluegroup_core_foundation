@@ -33,7 +33,7 @@ Spectra, SureForms and SureRank are built on the same component kit, so they agr
 
 ## What we changed, and what we kept
 
-Changed in `styles.css` (design system 1.4.0), by token or in the same class, so no class
+Changed in `styles.css` (design system 1.4.1), by token or in the same class, so no class
 name moved:
 
 - greys: canvas and sunken `#F9FAFB`, hover `#F3F4F6` (new `--bw-hover`), line `#E5E7EB`,

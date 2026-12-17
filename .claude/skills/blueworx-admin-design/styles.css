@@ -652,6 +652,9 @@ input.bw-titleinput:focus{border-color:var(--bw-brand);box-shadow:none}
    above it is never covered whole. */
 .bw-savebar>*{flex:none}
 .bw-savebar__hint{flex:1 1 12rem;min-width:0;margin:0 auto 0 0;font-size:var(--bw-size-body);color:var(--bw-text-muted);display:block;overflow-wrap:anywhere;max-height:6em;overflow-y:auto}
+/* The hint can scroll when it is long, and Safari does not let the keyboard reach a
+   scrolling box on its own, so each hint is a tab stop (tabindex="0" in the markup). */
+.bw-savebar__hint:focus-visible{outline:var(--bw-focus-width) solid var(--bw-focus-color);outline-offset:2px;border-radius:var(--bw-radius-sm)}
 .bw-savebar__hint>.bw-icon{vertical-align:middle;margin-right:var(--bw-space-4)}
 @media (max-width:600px){.bw-savebar__hint{flex-basis:100%}}
 

@@ -1,11 +1,11 @@
 # Changelog
 
-## Design system 1.4.0: matches the Spectra and SureForms admin look
+## Design system 1.4.1: matches the Spectra and SureForms admin look
 
 - The admin design system now looks like the Spectra, SureForms and SureRank admin screens, so BlueWorx screens sit in the same family. Neutral greys, 14px text, 40px buttons and inputs with a 6px corner, a bigger toggle, sentence-case labels, badges and table headers, tabs as a 56px sub header and a flat 240px side menu. The BlueWorx indigo, ink and fonts stay.
 - Every existing class name still works. Plugins pick the new look up when they copy the new stylesheet.
 - New `docs/research/admin-look-spectra-sureforms.md` has the measurements and side-by-side screenshots.
-- The save bar's status text wraps instead of being cut short, so a long "Unsaved changes in …" message is always readable. The page now keeps room for the bar's real height: the save bar component and the page editor measure themselves, and a bar written as plain HTML falls back to a taller guess. The status stops at four lines and scrolls inside itself, and the bar never takes more than half the window, so it cannot cover a whole form on a short screen. The page editor library moves to 1.1.0 so WordPress loads the updated editor over an older copy.
+- The save bar's status text wraps instead of being cut short, so a long "Unsaved changes in …" message is always readable. The page now keeps room for the bar's real height: the save bar component and the page editor measure themselves, and a bar written as plain HTML falls back to a taller guess. The status stops at four lines and scrolls inside itself (and can be focused with the keyboard), and the bar never takes more than half the window, so it cannot cover a whole form on a short screen. The page editor library moves to 1.1.0 so WordPress loads the updated editor over an older copy.
 
 ## Design system: example settings screen no longer says keys are encrypted
 
