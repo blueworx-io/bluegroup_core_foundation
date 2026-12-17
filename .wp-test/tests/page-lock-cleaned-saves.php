@@ -81,6 +81,73 @@ foreach ( $saved as $what => $built ) {
 	}
 }
 
+// A formula, which the editor has a button for, leaves the rest of the page as built.
+$formula = '<math data-latex="x^2" display="inline"><semantics><mrow><msup><mi>x</mi><mn>2</mn></msup><mo>&lt;</mo><mi>y</mi></mrow><annotation encoding="application/x-tex">x^2 &lt; y</annotation></semantics></math>';
+$titled  = str_replace( '<path', '<title>Tick</title><path', $svg );
+$design  = array(
+	'a script'           => $html,
+	'a map'              => '<!-- wp:html --><iframe src="https://example.test/map?a=1&b=2"></iframe><!-- /wp:html -->',
+	'a drawing'          => '<!-- wp:html -->' . $titled . '<!-- /wp:html -->' . $words( "Kept $mark" ),
+	'CSS on a group'     => '<!-- wp:group {"style":{"css":"color:red;"}} --><div class="wp-block-group"></div><!-- /wp:group -->',
+	'custom JavaScript'  => $words( 'Kept', array( 'spectraCustomJS' => 'a => a && a.focus()' ) ),
+	'a drawing of 20000' => '<!-- wp:html -->' . str_replace( '</svg>', str_repeat( '<path d="M1 1h2"/>', 20000 ) . '</svg>', $svg ) . '<!-- /wp:html -->',
+);
+foreach ( $design as $what => $built ) {
+	foreach ( array( 'words' => 'New', 'a formula' => "New $formula" ) as $how => $new ) {
+		list( $status, $a, $b ) = $save( $built . '<!-- wp:paragraph --><p>Old</p><!-- /wp:paragraph -->', $built . "<!-- wp:paragraph --><p>$new</p><!-- /wp:paragraph -->" );
+		if ( 200 !== $status || 0 !== strpos( $same( $a ), $same( $built ) ) || 0 !== strpos( $same( $b ), $same( $built ) ) || false === strpos( $a, 'New' ) ) {
+			$failed[] = "$what beside $how: $status " . substr( $a, 0, 2000 );
+		}
+	}
+}
+
+// One that is not plainly closed again could run on into the rest of the page. The save is refused, and the page stays as built.
+$t     = '<!-- wp:html --><script>var t = \'<img src=x onclick="run()">\';</script><!-- /wp:html -->';
+$form  = '<!-- wp:html --><form><textarea></textarea></form><!-- /wp:html -->';
+$p     = function ( $text ) {
+	return "<!-- wp:paragraph --><p>$text</p><!-- /wp:paragraph -->";
+};
+$loose = array(
+	'left open'                => '<math>',
+	'a part left open'         => '<math><mi><mrow></math>',
+	'a badly written start'    => '<math">',
+	'closed in a value'        => '<math><a title="</math>">x</a>',
+	'closed in a comment'      => '<math><!--</math>-->',
+	'closed by joined text'    => '<math></ma<mi></mi>th>',
+	'closed by a joined tag'   => '<math></math<mi></mi>>',
+	'closed by another tag'    => '<math></textarea>',
+	'a drawing in a value'     => '<a title="<svg"><math><a title="</svg>">x</a>',
+	'a drawing in a comment'   => '<!--<svg--><math><!--</svg>-->',
+	'two opened, one closed'   => '<math><math></math>',
+	'a text box left open'     => '<textarea>',
+);
+foreach ( $loose as $what => $added ) {
+	foreach ( array( $p( 'Old' ) . $t => $p( "New $added" ) . $t, $form . $p( 'Old' ) . $t => str_replace( '<textarea></textarea>', '', $form ) . $p( "New $added" ) . $t ) as $built => $sent ) {
+		list( $status, $stored ) = $save( $built, $sent );
+		if ( 403 !== $status || $same( $stored ) !== $same( $built ) ) {
+			$failed[] = "$what: $status $stored";
+		}
+	}
+}
+// Left open in one setting and closed in another.
+$two                     = $words( 'Old', array( 'spectraCustomCSS' => 'a{}' ) ) . $t;
+list( $status, $stored ) = $save( $two, $words( 'New <math>', array( 'spectraCustomCSS' => '</math>' ) ) . $t );
+if ( 403 !== $status ) {
+	$failed[] = "closed in another setting: $status $stored";
+}
+// The same from a save that is not REST: nothing can be said from there, so the page stays as it was.
+$as( $admin );
+$id = wp_insert_post( wp_slash( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Cleaned', 'post_content' => $p( 'Old' ) . $t ) ) );
+update_post_meta( $id, '_blueworx_page_lock', true );
+$as( $made );
+wp_update_post( wp_slash( array( 'ID' => $id, 'post_title' => 'Renamed', 'post_content' => $p( 'New <math>' ) . $t ) ) );
+clean_post_cache( $id );
+if ( get_post( $id )->post_content !== $p( 'Old' ) . $t || 'Renamed' !== get_post( $id )->post_title ) {
+	$failed[] = 'not REST: ' . get_post( $id )->post_content;
+}
+$as( $admin );
+wp_delete_post( $id, true );
+
 // What the person adds is still cleaned, or refused.
 $css   = 'a > b{}</style><script>evil()</script>';
 $never = array(

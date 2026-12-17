@@ -130,6 +130,9 @@ final class Lock {
 	/** Elements whose content is code or bare text, not markup. */
 	const RAW_TEXT = '#</?(?:script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext)\b|<!--#i';
 
+	/** A title or a part of a formula with nothing but words in it, from its well written start tag to its own end tag. */
+	const CLOSED_AGAIN = '#<(math|title|mi|mn|mo|ms|mtext|mspace|mrow|mfrac|msqrt|mroot|mstyle|merror|mpadded|mphantom|msub|msup|msubsup|munder|mover|munderover|mmultiscripts|mtable|mtr|mtd|menclose|semantics|annotation)(?:\s++[^\s"\'<>/=\x00]++(?:\s*+=\s*+(?:"[^"<>\x00]*+"|\'[^\'<>\x00]*+\'|[^\s"\'<>=/`\x00]++))?+)*+\s*+>[^<]*+</\1\s*+>#i';
+
 	/** The namespaces of the site's own blocks, unless the site names them. */
 	const OWN_NAMESPACES = array( 'bwx', 'blueworx' );
 
@@ -3721,6 +3724,9 @@ final class Lock {
 		if ( '' === $why && self::restyles( $was, $now ) ) {
 			$why = self::style_message();
 		}
+		if ( '' === $why && self::spoils( $post, $revision->post_content ) ) {
+			$why = self::cleaned_message();
+		}
 		if ( '' !== $why ) {
 			wp_die( esc_html( $why ), '', array( 'response' => 403, 'back_link' => true ) );
 		}
@@ -3749,7 +3755,7 @@ final class Lock {
 		// be put back, because insert_guard() cannot, and the save would look as if it had worked.
 		if ( $existing ) {
 			$stored = self::as_stored( $existing, $prepared->post_content );
-			if ( $stored !== $prepared->post_content && self::refuses( $existing->post_content, $stored ) && ! self::restores( $existing, $stored ) ) {
+			if ( $stored !== $prepared->post_content && ( self::spoils( $existing, $prepared->post_content ) || ( self::refuses( $existing->post_content, $stored ) && ! self::restores( $existing, $stored ) ) ) ) {
 				return new \WP_Error( 'blueworx_page_locked', self::cleaned_message(), array( 'status' => 403 ) );
 			}
 		}
@@ -3765,11 +3771,7 @@ final class Lock {
 	 * @return string
 	 */
 	private static function as_stored( $post, $content ) {
-		if ( ! function_exists( 'sanitize_post_field' ) ) {
-			return $content;
-		}
-		$clean = wp_unslash( sanitize_post_field( 'post_content', wp_slash( $content ), (int) $post->ID, 'db' ) );
-		return self::as_built( $post->post_content, $content, $clean );
+		return self::as_built( $post->post_content, $content, self::cleaned( $post, $content ) );
 	}
 
 	/**
@@ -3817,19 +3819,119 @@ final class Lock {
 	 * @return bool
 	 */
 	private static function opens_more( $built, $sent ) {
-		$count = array();
-		foreach ( array( $built, $sent ) as $content ) {
-			$plain = strtr( $content, array( '\\u003c' => '<', '\\u003e' => '>', '\\u002f' => '/', '\\/' => '/' ) );
-			// A drawing may have a title, and a new item in a list its own drawing.
-			$plain = preg_replace( '#<svg\b[^<]*(?:<(?!/?svg\b)[^<]*)*</svg>#i', '', $plain );
-			$names = '(?:math|template|select|textarea|title|xmp|noembed|noframes|noscript|plaintext)\b#i';
-			$opens = is_string( $plain ) ? preg_match_all( '#<' . $names, $plain ) : false;
-			if ( false === $opens ) {
+		$was = self::opened( $built );
+		$now = self::opened( $sent );
+		if ( null === $was || null === $now ) {
+			return true;
+		}
+		foreach ( $now as $name => $count ) {
+			$before = isset( $was[ $name ] ) ? $was[ $name ] : array( 0, 0 );
+			if ( $count[0] > $before[0] || $count[0] - $count[1] > $before[0] - $before[1] ) {
 				return true;
 			}
-			$count[] = array( $opens, $opens - (int) preg_match_all( '#</' . $names, $plain ) );
 		}
-		return $count[1][0] > $count[0][0] || $count[1][1] > $count[0][1];
+		return false;
+	}
+
+	/**
+	 * How often the content opens and closes each element that changes how the markup after it is read.
+	 *
+	 * A formula or a title that is plainly closed again in the same piece of
+	 * markup is left out: nothing after it is read differently.
+	 *
+	 * @param string $content Post content.
+	 * @return array|null Element => array( opened, closed ), or null when it cannot be told.
+	 */
+	private static function opened( $content ) {
+		$texts = array();
+		self::list_texts( self::page_of( $content ), $texts );
+		$count = array();
+		foreach ( $texts as $text ) {
+			if ( false === strpos( $text, '<' ) && false === stripos( $text, 'u003c' ) ) {
+				continue;
+			}
+			if ( false !== strpos( $text, "\0" ) ) {
+				return null;
+			}
+			// From the inside out. What is taken out leaves a mark, or the text on either side could join up into a tag.
+			for ( $depth = 0, $taken = 1; $taken && $depth < 40; $depth++ ) {
+				$text = preg_replace( self::CLOSED_AGAIN, "\0", $text, -1, $taken );
+				if ( null === $text ) {
+					return null;
+				}
+			}
+			$text = strtr( $text, array( '\\u003c' => '<', '\\u003e' => '>', '\\u002f' => '/', '\\/' => '/' ) );
+			// Cleaning makes a tag of a badly written start (<math"), but not of a badly written end.
+			if ( false === preg_match_all( '#<(/?)(math|template|select|textarea|title|xmp|noembed|noframes|noscript|plaintext)\b([\s/>]?)#i', $text, $found, PREG_SET_ORDER ) ) {
+				return null;
+			}
+			foreach ( $found as $tag ) {
+				if ( '' !== $tag[1] && '' === $tag[3] ) {
+					continue;
+				}
+				$name = strtolower( $tag[2] );
+				if ( ! isset( $count[ $name ] ) ) {
+					$count[ $name ] = array( 0, 0 );
+				}
+				++$count[ $name ][ '' === $tag[1] ? 0 : 1 ];
+			}
+		}
+		return $count;
+	}
+
+	/**
+	 * Lists every piece of text in a block: its own markup, its settings and their names.
+	 *
+	 * @param array    $block Block, as from parse_blocks().
+	 * @param string[] $texts Filled in.
+	 * @return void
+	 */
+	private static function list_texts( $block, &$texts ) {
+		foreach ( self::pieces( $block ) as $piece ) {
+			$texts[] = $piece;
+		}
+		$left = array( $block['attrs'] );
+		while ( $left ) {
+			foreach ( (array) array_pop( $left ) as $key => $value ) {
+				$texts[] = (string) $key;
+				if ( is_array( $value ) ) {
+					$left[] = $value;
+				} elseif ( is_string( $value ) ) {
+					$texts[] = $value;
+				}
+			}
+		}
+		foreach ( $block['innerBlocks'] as $child ) {
+			self::list_texts( $child, $texts );
+		}
+	}
+
+	/**
+	 * Whether a save would lose parts of the page's design to the cleaning, because they cannot safely be put back.
+	 *
+	 * @param object $post    The page as saved.
+	 * @param string $content Content being saved, before it is cleaned.
+	 * @return bool
+	 */
+	private static function spoils( $post, $content ) {
+		if ( ! function_exists( 'parse_blocks' ) || ! self::opens_more( $post->post_content, $content ) ) {
+			return false;
+		}
+		return self::cleaned( $post, $post->post_content ) !== $post->post_content;
+	}
+
+	/**
+	 * Some content as WordPress cleans it for the person saving.
+	 *
+	 * @param object $post    The page as saved.
+	 * @param string $content Content.
+	 * @return string
+	 */
+	private static function cleaned( $post, $content ) {
+		if ( ! function_exists( 'sanitize_post_field' ) ) {
+			return $content;
+		}
+		return wp_unslash( sanitize_post_field( 'post_content', wp_slash( $content ), (int) $post->ID, 'db' ) );
 	}
 
 	/**
@@ -4211,6 +4313,12 @@ final class Lock {
 			$page_id = (int) $data['post_parent'];
 		}
 		$page = $page_id && self::applies( $page_id ) ? get_post( $page_id ) : null;
+		if ( $page && $page_id === ( isset( $postarr['ID'] ) ? (int) $postarr['ID'] : 0 ) && self::spoils( $page, wp_unslash( $sent['post_content'] ) ) ) {
+			$data['post_content'] = wp_slash( $page->post_content );
+			self::$dropped        = $page_id;
+			self::$dropped_why    = self::cleaned_message();
+			return $data;
+		}
 		if ( $page ) {
 			$data['post_content'] = wp_slash( self::as_built( $page->post_content, wp_unslash( $sent['post_content'] ), wp_unslash( $data['post_content'] ) ) );
 		}
@@ -4289,8 +4397,12 @@ final class Lock {
 	public static function redirect_post_location( $location, $post_id ) {
 		if ( self::$dropped && self::$dropped === (int) $post_id ) {
 			self::$dropped = 0;
-			// 'style' says the sections were fine and a Spectra block's style was not.
-			$location = add_query_arg( 'blueworx_page_locked', self::style_message() === self::$dropped_why ? 'style' : '1', remove_query_arg( 'message', $location ) );
+			// 'style' says the sections were fine and a Spectra block's style was not, 'code' that cleaning would have changed the design.
+			$why      = array(
+				self::style_message()   => 'style',
+				self::cleaned_message() => 'code',
+			);
+			$location = add_query_arg( 'blueworx_page_locked', isset( $why[ self::$dropped_why ] ) ? $why[ self::$dropped_why ] : '1', remove_query_arg( 'message', $location ) );
 		}
 		return $location;
 	}
@@ -4319,6 +4431,8 @@ final class Lock {
 		}
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only picks which message to show.
 		$message = 'style' === $_GET['blueworx_page_locked'] ? self::style_message() : self::message();
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only picks which message to show.
+		$message = 'code' === $_GET['blueworx_page_locked'] ? self::cleaned_message() : $message;
 		echo '<div class="notice notice-error"><p>' . esc_html( $message ) . '</p></div>';
 	}
 
