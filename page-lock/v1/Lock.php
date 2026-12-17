@@ -3789,7 +3789,7 @@ final class Lock {
 	 * @return string
 	 */
 	private static function as_built( $built, $sent, $clean ) {
-		if ( $sent === $clean || ! function_exists( 'parse_blocks' ) || ! function_exists( 'serialize_block' ) || ! function_exists( 'wp_kses_post' ) ) {
+		if ( $sent === $clean || ! function_exists( 'parse_blocks' ) || ! function_exists( 'serialize_block' ) || ! function_exists( 'wp_kses_post' ) || self::opens_more( $built, $sent ) ) {
 			return $clean;
 		}
 		$known        = array();
@@ -3804,6 +3804,32 @@ final class Lock {
 			$out .= $piece . ( isset( $page['innerBlocks'][ $i ] ) ? serialize_block( $page['innerBlocks'][ $i ] ) : '' );
 		}
 		return $out;
+	}
+
+	/**
+	 * Whether the content opens an element that changes how the markup after it is read, and the page does not.
+	 *
+	 * A formula left open in one block, say, runs on into the next, where a
+	 * script would stop being one and the text in it would become markup.
+	 *
+	 * @param string $built Content as saved now.
+	 * @param string $sent  Content as sent.
+	 * @return bool
+	 */
+	private static function opens_more( $built, $sent ) {
+		$count = array();
+		foreach ( array( $built, $sent ) as $content ) {
+			$plain = strtr( $content, array( '\\u003c' => '<', '\\u003e' => '>', '\\u002f' => '/', '\\/' => '/' ) );
+			// A drawing may have a title, and a new item in a list its own drawing.
+			$plain = preg_replace( '#<svg\b[^<]*(?:<(?!/?svg\b)[^<]*)*</svg>#i', '', $plain );
+			$names = '(?:math|template|select|textarea|title|xmp|noembed|noframes|noscript|plaintext)\b#i';
+			$opens = is_string( $plain ) ? preg_match_all( '#<' . $names, $plain ) : false;
+			if ( false === $opens ) {
+				return true;
+			}
+			$count[] = array( $opens, $opens - (int) preg_match_all( '#</' . $names, $plain ) );
+		}
+		return $count[1][0] > $count[0][0] || $count[1][1] > $count[0][1];
 	}
 
 	/**
@@ -3974,18 +4000,21 @@ final class Lock {
 		}
 		// Read once for each place, or a page where hundreds of blocks change would read itself hundreds of times.
 		if ( ! isset( self::$markup[ $place ] ) ) {
-			$tags  = array();
-			$whole = array();
+			$tags   = array();
+			$whole  = array();
+			$orders = array();
 			foreach ( array_unique( array_filter( $here, 'is_string' ) ) as $value ) {
 				if ( false !== strpos( $value, '<' ) ) {
 					self::list_markup( $value, $tags, $whole );
+					$orders[ self::order_of( $value ) ] = true;
 				}
 			}
-			self::$markup[ $place ] = array( $tags, $whole );
+			self::$markup[ $place ] = array( $tags, $whole, $orders );
 		}
-		list( $tags, $whole ) = self::$markup[ $place ];
-		// Inside one of these a script is not read as a script, so what is only text in it could start to count.
-		if ( $whole && 0 !== preg_match( '#<(?:math|svg|template|select|script|style|iframe|textarea|title|xmp|noembed|noframes|noscript|plaintext)\b#i', strtr( $sent, array_fill_keys( array_keys( $whole ), '' ) ) ) ) {
+		list( $tags, $whole, $orders ) = self::$markup[ $place ];
+		// Inside some elements a script is not read as a script, so what is only text in it could start to count:
+		// they have to come in the order the page has them, or not be there.
+		if ( $whole && ! isset( $orders[ self::order_of( $sent ) ] ) && '' !== self::order_of( strtr( $sent, array_fill_keys( array_keys( $whole ), '' ) ) ) ) {
 			$whole = array();
 		}
 		$word   = 'bwpl' . bin2hex( random_bytes( 12 ) ) . 'x';
@@ -4029,6 +4058,17 @@ final class Lock {
 		}
 		$out = implode( '', $pieces );
 		return false === strpos( $out, $word ) ? $out : $clean;
+	}
+
+	/**
+	 * The tags in some markup that change how what is in or after them is read, in order.
+	 *
+	 * @param string $html Markup.
+	 * @return string
+	 */
+	private static function order_of( $html ) {
+		preg_match_all( '#</?(?:math|svg|template|select|script|style|iframe|textarea|title|xmp|noembed|noframes|noscript|plaintext)\b#i', $html, $found );
+		return strtolower( implode( ' ', $found[0] ) );
 	}
 
 	/**
@@ -4097,13 +4137,8 @@ final class Lock {
 				continue;
 			}
 			if ( 'template' === $name ) {
-				// Nothing in one is on the page until a script puts it there.
-				$end = strripos( $html, '</template' );
-				if ( false === $end ) {
-					return;
-				}
-				$at = max( $at, $end );
-				continue;
+				// Nothing in one is on the page until a script puts it there, and where it ends is not worth the risk of guessing.
+				return;
 			}
 			// A drawing's or a formula's own tags only mean anything inside it.
 			if ( 'math' !== $name && 1 === preg_match( self::PLAIN_TAG, $tag, $plain ) && $plain[0] === $tag ) {

@@ -70,6 +70,7 @@ $saved = array(
 	'custom JavaScript'             => $words( 'Old', array( 'spectraCustomJS' => 'a => a && a.focus()' ) ) . '<!-- wp:paragraph --><p>Old</p><!-- /wp:paragraph -->',
 	'CSS on a standard block'       => '<!-- wp:paragraph {"style":{"css":"color:red;"}} --><p>Old</p><!-- /wp:paragraph -->',
 	'a script in the same markup'   => '<!-- wp:html --><p>Old</p><script>if (1 < 2) { a("<b>"); }</script><iframe src="https://example.test/map?a=1&b=2"></iframe><!-- /wp:html -->',
+	'a script beside a form'        => '<!-- wp:html --><p>Old</p><form><select><option>A</option></select><textarea></textarea></form><script>go()</script><!-- /wp:html -->',
 	'custom HTML beside the words'  => $svg . $html . $words( "Old $mark" ),
 );
 foreach ( $saved as $what => $built ) {
@@ -90,16 +91,22 @@ $never = array(
 	'a tag copied out of a script'    => array( '<!-- wp:html --><script>var t = \'<img src=x onclick="run()">\';</script><!-- /wp:html --><!-- wp:html --><p>Old</p><!-- /wp:html -->', '<!-- wp:html --><script>var t = \'<img src=x onclick="run()">\';</script><!-- /wp:html --><!-- wp:html --><p>New</p><img src=x onclick="run()"><!-- /wp:html -->' ),
 	'a tag copied out of a comment'   => array( '<!-- wp:html --><!-- <a href="#" onclick="run()">x</a> --><p>Old</p><!-- /wp:html -->', '<!-- wp:html --><p>New</p><a href="#" onclick="run()">x</a><!-- /wp:html -->' ),
 	'a tag copied out of a value'     => array( '<!-- wp:html --><p title="> <b onclick=run()> ">Old</p><!-- /wp:html -->', '<!-- wp:html --><p>New</p><b onclick=run()><!-- /wp:html -->' ),
-	'a script read as a formula'      => array( '<!-- wp:html --><script>var t = \'<img src=x onclick="run()">\';</script><p>Old</p><!-- /wp:html -->', '<!-- wp:html --><math><script>var t = \'<img src=x onclick="run()">\';</script></math><p>New</p><!-- /wp:html -->', true ),
+	'a script read as a formula'      => array( '<!-- wp:html --><script>var t = \'<img src=x onclick="run()">\';</script><p>Old</p><!-- /wp:html -->', '<!-- wp:html --><math><script>var t = \'<img src=x onclick="run()">\';</script></math><p>New</p><!-- /wp:html -->', '#<math>\s*<script#' ),
+	'a script moved into a text box'  => array( '<!-- wp:html --><textarea></textarea><script>var t = \'</textarea><img src=x onclick="run()">\';</script><p>Old</p><!-- /wp:html -->', '<!-- wp:html --><textarea><script>var t = \'</textarea><img src=x onclick="run()">\';</script></textarea><p>New</p><!-- /wp:html -->', '#<textarea>\s*<script#' ),
+	'a formula left open before one'  => array( '<!-- wp:html --><p>Old</p><!-- /wp:html --><!-- wp:html --><script>var t = \'<img src=x onclick="run()">\';</script><!-- /wp:html -->', '<!-- wp:html --><p>New</p><math><!-- /wp:html --><!-- wp:html --><script>var t = \'<img src=x onclick="run()">\';</script><!-- /wp:html -->', '#<math>#' ),
+	'a tag read out of a script'      => array( '<!-- wp:html --><template><b>x</b></template><script>var t = \'</template><img src=x onclick="run()">\';</script><!-- /wp:html --><!-- wp:html --><p>Old</p><!-- /wp:html -->', '<!-- wp:html --><template><b>x</b></template><script>var t = \'</template><img src=x onclick="run()">\';</script><!-- /wp:html --><!-- wp:html --><p>New</p><img src=x onclick="run()"><!-- /wp:html -->' ),
 	'a tag copied out of a template'  => array( '<!-- wp:html --><template><b onclick="run()">x</b></template><p>Old</p><!-- /wp:html -->', '<!-- wp:html --><p>New</p><b onclick="run()">x</b><!-- /wp:html -->' ),
 	'a tag copied out of a bad tag'   => array( '<!-- wp:html --><!x <b onclick="run()">x</b><p>Old</p><!-- /wp:html -->', '<!-- wp:html --><p>New</p><b onclick="run()">x</b><!-- /wp:html -->' ),
 	'a setting copied into the words' => array( $words( 'Old', array( 'spectraCustomCSS' => $css ) ), $words( 'New ' . $css, array( 'spectraCustomCSS' => $css ) ) ),
 );
 foreach ( $never as $what => $pair ) {
 	list( , $stored ) = $save( $pair[0], $pair[1] );
+	if ( isset( $pair[2] ) && preg_match( $pair[2], $stored ) ) {
+		$failed[] = "$what: $stored";
+	}
 	foreach ( parse_blocks( $stored ) as $block ) {
 		$shown = ( isset( $block['attrs']['text'] ) ? $block['attrs']['text'] : '' ) . $block['innerHTML'];
-		$shown = isset( $pair[2] ) ? $shown : preg_replace( '#<script>var t.*?</script>|<!-- <a.*?-->|title="[^"]*"#', '', $shown );
+		$shown = preg_replace( '#<script>var t.*?</script>|<!-- <a.*?-->|title="[^"]*"#', '', $shown );
 		if ( preg_match( '#<script[^>]*>[^<]*evil|<[^>]*\sonclick=#', $shown ) ) {
 			$failed[] = "$what: $stored";
 		}
