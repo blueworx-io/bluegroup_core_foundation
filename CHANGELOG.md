@@ -8,6 +8,10 @@
 - A client can change the screen-reader label of a Spectra icon, or of a button that is only an icon, from the block's toolbar.
 - A list already built with the older Spectra can take new items. The older Spectra's other blocks are still not offered.
 
+## Research: paid plugin licences
+
+- New `docs/research/plugin-licences.md`: how Spectra Pro, SureForms Pro, SureRank Pro, SureCart and Object Cache Pro licences work across ClubHouse, client sites and staging copies. Recommends one way of working and lists what Luke has to decide. No code changed.
+
 ## Design system 1.4.1: matches the Spectra and SureForms admin look
 
 - The admin design system now looks like the Spectra, SureForms and SureRank admin screens, so BlueWorx screens sit in the same family. Neutral greys, 14px text, 40px buttons and inputs with a 6px corner, a bigger toggle, sentence-case labels, badges and table headers, tabs as a 56px sub header and a flat 240px side menu. The BlueWorx indigo, ink and fonts stay.
