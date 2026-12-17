@@ -862,6 +862,7 @@ final class Lock {
 		self::list_ids( self::read( $before ), '', $was );
 		self::list_ids( self::read( $after ), '', $now );
 		$added      = array();
+		$off        = array();
 		$namespaces = self::style_namespaces();
 		$content    = self::content_attributes();
 		foreach ( $now as $id => $node ) {
@@ -878,10 +879,12 @@ final class Lock {
 				}
 			}
 			$added[ $id ] = array_diff_key( self::EDITOR_ADDS[ $node['name'] ], (array) json_decode( $was[ $id ]['attrs'], true ), array_flip( self::may_change( $node['name'], $content ) ) );
+			$settings     = (array) json_decode( $was[ $id ]['attrs'], true );
+			$off[ $id ]   = isset( $settings['isBlockRootParent'] ) && false === $settings['isBlockRootParent'];
 		}
 		return self::each_block(
 			$after,
-			function ( $attrs, $id ) use ( $added ) {
+			function ( $attrs, $id ) use ( $added, $off ) {
 				foreach ( isset( $added[ $id ] ) ? $added[ $id ] : array() as $key => $value ) {
 					$settings = json_decode( $attrs );
 					if ( ! is_object( $settings ) || ! isset( $settings->{$key} ) || $settings->{$key} !== $value ) {
@@ -889,16 +892,13 @@ final class Lock {
 					}
 					unset( $settings->{$key} );
 					$one   = '"' . $key . '"\s*:\s*' . preg_quote( json_encode( $value ), '/' );
-					$kept  = $attrs;
-					$attrs = get_object_vars( $settings ) ? self::rewrite( $attrs, ',\s*' . $one . '|' . $one . '\s*,\s*', '', $settings ) : '';
-					if ( $attrs === $kept ) {
-						// Written twice, or in another way: written out again, as WordPress does it.
-						$attrs = str_replace(
-							array( '--', '<', '>', '&', '\\"' ),
-							array( '\\u002d\\u002d', '\\u003c', '\\u003e', '\\u0026', '\\u0022' ),
-							json_encode( $settings, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION )
-						);
-					}
+					$attrs = get_object_vars( $settings ) ? self::rewritten( $attrs, ',\s*' . $one . '|' . $one . '\s*,\s*', '', $settings ) : '';
+				}
+				// Saved with its root flag off, which its editor switches on: off again, or the section would be given a page's width.
+				$settings = empty( $off[ $id ] ) ? null : json_decode( $attrs );
+				if ( is_object( $settings ) && isset( $settings->isBlockRootParent ) && true === $settings->isBlockRootParent ) {
+					$settings->isBlockRootParent = false;
+					$attrs                       = self::rewritten( $attrs, '"isBlockRootParent"\s*:\s*true', '"isBlockRootParent":false', $settings );
 				}
 				return $attrs;
 			}
@@ -1039,18 +1039,41 @@ final class Lock {
 			if ( ! is_string( $value ) || false === strpos( $value, '<' ) ) {
 				continue;
 			}
-			// WordPress finishes a tag left unfinished at the end, so it is read as finished.
-			$tokens = self::html_tokens( $value );
-			foreach ( array( '>', '">', "'>" ) as $end ) {
-				$more   = self::html_tokens( $value . $end );
-				$tokens = count( $more ) > count( $tokens ) ? $more : $tokens;
-			}
-			foreach ( $tokens as $token ) {
+			foreach ( array_merge( self::html_tokens( $value ), self::mended_tokens( $value ) ) as $token ) {
 				$style = self::look_of_words( $token );
 				if ( ! $token['end'] && null !== $style ) {
 					$out[] = $token['name'] . ' ' . json_encode( $style ) . ( isset( $token['text'] ) ? $token['text'] : '' );
 				}
 			}
+		}
+		return $out;
+	}
+
+	/**
+	 * The tags WordPress makes of some markup when it cleans it up to show it.
+	 *
+	 * A badly written tag (one left unfinished, or with a stray mark in its name)
+	 * is nothing much to a browser, but wp_kses() writes it out as a proper one.
+	 *
+	 * @param string $html Markup.
+	 * @return array[] Start tags, as from html_tokens().
+	 */
+	private static function mended_tokens( $html ) {
+		$out  = array();
+		$html = preg_replace( '/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', $html );
+		preg_match_all( '/<!--.*?(?:-->|$)|<[^>]*(?:>|$)/s', $html, $pieces );
+		foreach ( $pieces[0] as $piece ) {
+			if ( ! preg_match( '/^<\s*([a-zA-Z0-9-]+)([^>]*)>?$/', $piece, $tag ) ) {
+				continue;
+			}
+			$tokens = self::html_tokens( '<' . $tag[1] . ' ' . $tag[2] . '>' );
+			$out[]  = $tokens ? $tokens[0] : array(
+				'end'   => false,
+				'name'  => strtolower( $tag[1] ),
+				// Its quotes do not match up, so what it says of style is taken whole.
+				'attrs' => preg_match( '/class|style/i', $tag[2] ) ? array( 'style' => $tag[2] ) : array(),
+				'slash' => false,
+			);
 		}
 		return $out;
 	}
@@ -3458,6 +3481,34 @@ final class Lock {
 			}
 		}
 		return $attrs;
+	}
+
+	/**
+	 * As rewrite(), but settings written twice or in another way are written out again, as WordPress does it.
+	 *
+	 * @param string $attrs   Settings, as written.
+	 * @param string $pattern What to replace.
+	 * @param string $with    What to put there.
+	 * @param object $wanted  The settings that should come out.
+	 * @return string
+	 */
+	private static function rewritten( $attrs, $pattern, $with, $wanted ) {
+		$out = self::rewrite( $attrs, $pattern, $with, $wanted );
+		if ( $out !== $attrs ) {
+			return $out;
+		}
+		$json = json_encode( $wanted, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION );
+		return false === $json ? $attrs : strtr(
+			$json,
+			array(
+				'\\\\' => '\\u005c',
+				'--'   => '\\u002d\\u002d',
+				'<'    => '\\u003c',
+				'>'    => '\\u003e',
+				'&'    => '\\u0026',
+				'\\"'  => '\\u0022',
+			)
+		);
 	}
 
 	/**

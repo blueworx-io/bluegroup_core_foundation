@@ -143,7 +143,7 @@
 
 	// Opening a page, Spectra makes a container full width if it was saved without
 	// its root flag. The server does not keep that, so the editor does not show it.
-	// Spectra does it once, so it is undone once.
+	// Spectra does it once, so it is undone once, and a width a person picks stays.
 	function KeepWidth( props ) {
 		var built = wp.element.useRef( ! props.attributes.align && ! props.attributes.isBlockRootParent );
 		var align = props.attributes.align;
@@ -247,7 +247,7 @@
 					wp.element.Fragment,
 					null,
 					h( BlockEdit, props ),
-					'spectra/container' === props.name && ! widthIsContent ? h( KeepWidth, props ) : null,
+					'spectra/container' === props.name ? h( KeepWidth, props ) : null,
 					props.isSelected && /\/google-map$/.test( props.name ) ? h( TextControl, { block: props, setting: 'address', icon: 'location', label: config.copy.address } ) : null,
 					labels.map( function ( setting ) {
 						var hover = 'hoverIconAriaLabel' === setting;

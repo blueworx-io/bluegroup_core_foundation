@@ -576,6 +576,16 @@ final class PageLockStylesTest extends TestCase {
 		}
 	}
 
+	public function test_taking_the_added_width_off_never_harms_the_other_settings(): void {
+		$was    = '<!-- wp:spectra/container {"a":"C:\\\\","b":"--<&>\\u0022"} --><div></div><!-- /wp:spectra/container -->';
+		$now    = '<!-- wp:spectra/container {"a":"C:\\\\","b":"--<&>\\u0022","align":"full","align":"full","isBlockRootParent":true} --><div></div><!-- /wp:spectra/container -->';
+		$stored = $this->stored( $was, $now );
+		preg_match( '/({.*}) -->/', $stored, $attrs );
+		$this->assertSame( [ 'a' => 'C:\\', 'b' => '--<&>"' ], json_decode( $attrs[1], true ), $stored );
+		$huge = '<!-- wp:spectra/container {"a":1e999,"align":"full","align":"full","isBlockRootParent":true} --><div></div><!-- /wp:spectra/container -->';
+		$this->assertStringContainsString( '"a":1e999', $this->stored( '<!-- wp:spectra/container {"a":1e999} --><div></div><!-- /wp:spectra/container -->', $huge ), 'a number too big to write out' );
+	}
+
 	public function test_a_container_saved_with_its_root_flag_off_can_still_have_its_words_changed(): void {
 		$page = static function ( $attrs, $words ) {
 			return '<!-- wp:spectra/container ' . $attrs . ' --><!-- wp:spectra/content {"text":"' . $words . '"} /--><!-- /wp:spectra/container -->';
@@ -583,7 +593,8 @@ final class PageLockStylesTest extends TestCase {
 		$was = $page( '{"isBlockRootParent":false}', 'Old' );
 		$now = $page( '{"isBlockRootParent":true,"align":"full"}', 'New' );
 		$this->assertFalse( Lock::refuses( $was, $now ) );
-		$this->assertSame( $page( '{"isBlockRootParent":true}', 'New' ), $this->stored( $was, $now ), 'width off again' );
+		$this->assertSame( $page( '{"isBlockRootParent":false}', 'New' ), $this->stored( $was, $now ), 'width and flag off again' );
+		$this->assertSame( $page( '{"isBlockRootParent":false}', 'New' ), $this->stored( $was, $page( '{"isBlockRootParent":true}', 'New' ) ), 'flag alone' );
 		$inner = '<!-- wp:spectra/container --><!-- wp:spectra/container {"isBlockRootParent":%s} --><!-- /wp:spectra/container --><!-- /wp:spectra/container -->';
 		$this->assertTrue( Lock::refuses( sprintf( $inner, 'false' ), sprintf( $inner, 'true' ) ), 'not inside another Spectra block' );
 	}
@@ -595,6 +606,12 @@ final class PageLockStylesTest extends TestCase {
 			$this->assertTrue( Lock::refuses( '<!-- wp:spectra/content {"text":"One two"} /-->', '<!-- wp:spectra/content {"text":"' . $words . '"} /-->' ), $words );
 		}
 		$this->assertFalse( Lock::refuses( self::text( 'One two' ), self::text( 'One < two' ) ), 'a lone bracket' );
+	}
+
+	public function test_a_badly_written_tag_counts_as_the_tag_wordpress_makes_of_it(): void {
+		foreach ( [ 'One <h2"x>two', 'One <h2:x>two', 'One <h2=>two', 'One < h2>two', 'One <b title="x>y <h2>two', "One <h\x002>two", 'One <span"x style="color:red">two', 'One <b style="color:red>two' ] as $words ) {
+			$this->assertTrue( Lock::refuses( self::text( 'One two' ), self::text( $words ) ), $words );
+		}
 	}
 
 	public function test_angle_brackets_round_words_that_are_no_element_are_only_words(): void {
