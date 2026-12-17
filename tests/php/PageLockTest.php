@@ -1159,17 +1159,17 @@ final class PageLockTest extends TestCase {
 		$this->assertSame( [], Lock::editor_settings( [], (object) [ 'post' => $post ] ) );
 	}
 
-	public function test_a_client_is_offered_only_section_blocks(): void {
-		$GLOBALS['bwpl_blocks'] = [ 'core/paragraph', 'core/image', 'bwx/section-hero', 'bwx/section-steps' ];
+	public function test_a_client_is_offered_only_approved_blocks(): void {
+		$GLOBALS['bwpl_blocks'] = [ 'core/paragraph', 'core/image', 'core/html', 'surecart/buy-button', 'bwx/section-hero', 'bwx/section-steps' ];
 		$post = $this->page( 1, '' );
-		$this->assertSame( [ 'bwx/section-hero', 'bwx/section-steps' ], Lock::allowed_blocks( true, (object) [ 'post' => $post ] ) );
+		$this->assertSame( [ 'core/paragraph', 'core/image', 'bwx/section-hero', 'bwx/section-steps' ], Lock::allowed_blocks( true, (object) [ 'post' => $post ] ) );
 	}
 
 	public function test_a_site_can_name_its_own_section_namespace(): void {
-		$GLOBALS['bwpl_blocks'] = [ 'core/paragraph', 'surecart/buy-button', 'bwx/section-hero' ];
-		$GLOBALS['bwpe_stub']['filters']['blueworx_page_lock_section_namespaces'] = [ 'bwx' ];
+		$GLOBALS['bwpl_blocks'] = [ 'core/paragraph', 'surecart/buy-button', 'bwx/section-hero', 'acme/hero' ];
+		$GLOBALS['bwpe_stub']['filters']['blueworx_page_lock_section_namespaces'] = [ 'acme' ];
 		$post = $this->page( 1, '' );
-		$this->assertSame( [ 'bwx/section-hero' ], Lock::allowed_blocks( true, (object) [ 'post' => $post ] ) );
+		$this->assertSame( [ 'core/paragraph', 'acme/hero' ], Lock::allowed_blocks( true, (object) [ 'post' => $post ] ) );
 	}
 
 	public function test_an_unlocked_page_offers_every_block(): void {
