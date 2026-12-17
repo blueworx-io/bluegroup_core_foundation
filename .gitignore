@@ -28,6 +28,7 @@
 /.wp-test/tests/*
 !/.wp-test/tests/page-editor.spec.js
 !/.wp-test/tests/basic-page.spec.js
+!/.wp-test/tests/page-lock-cleaned-saves.php
 !/.wp-test/tests/block-editing.spec.js
 !/.wp-test/tests/page-lock.spec.js
 !/.wp-test/tests/page-lock-spectra.spec.js

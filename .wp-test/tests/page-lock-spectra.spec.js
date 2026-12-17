@@ -1,5 +1,6 @@
 const { test, expect } = require('@playwright/test');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 // The page lock and free Spectra Blocks: a client can change the words, links
 // and show/hide of a Spectra block, but a save that changes its colours,
@@ -509,4 +510,14 @@ test('a section a tool built narrow stays narrow after a client edits its words'
   await expect(page.getByRole('link', { name: 'Read <the> News&notes', exact: true }), 'what the published button announces').toBeVisible();
   await expect(page.locator('[data-hover-aria-label]')).toHaveAttribute('data-hover-aria-label', 'New <label>');
   expect(pageErrors).toEqual([]);
+});
+
+// WordPress cleans the HTML of a login without `unfiltered_html`, such as the
+// theme's Client Admin. On a locked page that used to look like a change of
+// style, so the client's words were dropped while the save said it had worked.
+test('a login WordPress cleans the HTML of can edit a locked page, and nothing is lost or let through', () => {
+  test.setTimeout(120000);
+  const site = path.join(__dirname, '..', 'wp', 'wp-load.php');
+  const out = execFileSync('php', [path.join(__dirname, 'page-lock-cleaned-saves.php'), site], { encoding: 'utf8' });
+  expect(JSON.parse(out.trim().split('\n').pop())).toEqual([]);
 });

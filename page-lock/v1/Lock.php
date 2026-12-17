@@ -124,6 +124,15 @@ final class Lock {
 	/** Standard WordPress blocks that run raw code, so a client is never offered them. */
 	const REFUSED_BLOCKS = array( 'core/html', 'core/shortcode', 'core/freeform', 'core/missing' );
 
+	/** One whole, well written tag: every quote closed and no angle bracket in a value, so nothing after it can be read as part of it. */
+	const PLAIN_TAG = '#</?[a-zA-Z][a-zA-Z0-9:-]*(?:\s+[^\s"\'<>/=]+(?:\s*=\s*(?:"[^"<>]*"|\'[^\'<>]*\'|[^\s"\'<>=`]+))?)*\s*/?>#';
+
+	/** Elements whose content is code or bare text, not markup. */
+	const RAW_TEXT = '#</?(?:script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext)\b|<!--#i';
+
+	/** A title or a part of a formula with nothing but words in it, from its well written start tag to its own end tag. */
+	const CLOSED_AGAIN = '#<(math|title|mi|mn|mo|ms|mtext|mspace|mrow|mfrac|msqrt|mroot|mstyle|merror|mpadded|mphantom|msub|msup|msubsup|munder|mover|munderover|mmultiscripts|mtable|mtr|mtd|menclose|semantics|annotation)(?:\s++[^\s"\'<>/=\x00]++(?:\s*+=\s*+(?:"[^"<>\x00]*+"|\'[^\'<>\x00]*+\'|[^\s"\'<>=/`\x00]++))?+)*+\s*+>[^<]*+</\1\s*+>#i';
+
 	/** The namespaces of the site's own blocks, unless the site names them. */
 	const OWN_NAMESPACES = array( 'bwx', 'blueworx' );
 
@@ -306,7 +315,7 @@ final class Lock {
 	 *
 	 * @var string
 	 */
-	private static $version = '1.2.1';
+	private static $version = '1.2.2';
 
 	/**
 	 * True while the lock writes its own flag, so its own guard lets it through.
@@ -328,6 +337,13 @@ final class Lock {
 	 * @var int
 	 */
 	private static $dropped = 0;
+
+	/**
+	 * The tags, and the whole elements, in each place of the page being saved.
+	 *
+	 * @var array
+	 */
+	private static $markup = array();
 
 	/**
 	 * Why that save was put back: the message to give.
@@ -355,7 +371,11 @@ final class Lock {
 		add_filter( 'add_post_metadata', array( self::class, 'guard_meta' ), 10, 3 );
 		add_filter( 'update_post_metadata', array( self::class, 'guard_meta' ), 10, 3 );
 		add_filter( 'delete_post_metadata', array( self::class, 'guard_meta' ), 10, 3 );
+		// First of all: Spectra drops a setting here when it is not exactly as stored, so it has to be put back before that.
+		add_filter( 'wp_insert_post_data', array( self::class, 'put_back' ), 1, 3 );
 		add_filter( 'wp_insert_post_data', array( self::class, 'insert_guard' ), 10, 2 );
+		// Spectra compares a page with what is stored, but a copy of one with nothing, so it drops the setting whatever it says.
+		add_filter( 'wp_insert_post_data', array( self::class, 'put_back_in_copy' ), 20, 3 );
 		add_action( 'wp_insert_post', array( self::class, 'lock_new_page' ), 10, 3 );
 		add_action( 'load-revision.php', array( self::class, 'check_restore' ) );
 		add_filter( 'redirect_post_location', array( self::class, 'redirect_post_location' ), 10, 2 );
@@ -3635,6 +3655,15 @@ final class Lock {
 	}
 
 	/**
+	 * Why a save was refused: cleaned for this login, it would have changed the design.
+	 *
+	 * @return string
+	 */
+	public static function cleaned_message() {
+		return __( 'This page is locked, and part of its design uses code that your login may not save. Your change was not saved. Please ask an administrator to make it.', 'blueworx-page-lock' );
+	}
+
+	/**
 	 * Whether a save puts back one of the page's own revisions.
 	 *
 	 * Revisions have no ids, so one that swaps words between two sections of a
@@ -3695,6 +3724,9 @@ final class Lock {
 		if ( '' === $why && self::restyles( $was, $now ) ) {
 			$why = self::style_message();
 		}
+		if ( '' === $why && self::spoils( $post, $revision->post_content ) ) {
+			$why = self::cleaned_message();
+		}
 		if ( '' !== $why ) {
 			wp_die( esc_html( $why ), '', array( 'response' => 403, 'back_link' => true ) );
 		}
@@ -3719,7 +3751,516 @@ final class Lock {
 		if ( '' !== $why && ! self::restores( $existing, $prepared->post_content ) ) {
 			return new \WP_Error( 'blueworx_page_locked', $why, array( 'status' => 403 ) );
 		}
+		// What is stored is cleaned first for a login that may not save raw HTML. Say so now if that would
+		// be put back, because insert_guard() cannot, and the save would look as if it had worked.
+		if ( $existing ) {
+			$stored = self::as_stored( $existing, $prepared->post_content );
+			if ( $stored !== $prepared->post_content && ( self::spoils( $existing, $prepared->post_content ) || ( self::refuses( $existing->post_content, $stored ) && ! self::restores( $existing, $stored ) ) ) ) {
+				return new \WP_Error( 'blueworx_page_locked', self::cleaned_message(), array( 'status' => 403 ) );
+			}
+		}
 		return $prepared;
+	}
+
+	/**
+	 * What WordPress will store of some content, once it has cleaned it for the
+	 * person saving and the page's own markup has been put back.
+	 *
+	 * @param object $post    The page as saved.
+	 * @param string $content Content being saved.
+	 * @return string
+	 */
+	private static function as_stored( $post, $content ) {
+		return self::as_built( $post->post_content, $content, self::cleaned( $post, $content ) );
+	}
+
+	/**
+	 * Cleaned content with the parts of the page the person did not touch put back as built.
+	 *
+	 * WordPress runs wp_kses() over everything a login without `unfiltered_html`
+	 * saves, the whole page and not only what changed. That rewrites styles an
+	 * administrator built (a highlight's transparent background, an SVG, custom
+	 * CSS), which would change the design, or be refused as a change of it.
+	 *
+	 * Only what is already on the page is put back, in the same setting or
+	 * markup of the same kind of block. Anything the person wrote stays cleaned.
+	 *
+	 * @param string $built Content as saved now.
+	 * @param string $sent  Content as sent.
+	 * @param string $clean The same content after WordPress cleaned it.
+	 * @return string
+	 */
+	private static function as_built( $built, $sent, $clean ) {
+		if ( $sent === $clean || ! function_exists( 'parse_blocks' ) || ! function_exists( 'serialize_block' ) || ! function_exists( 'wp_kses_post' ) || self::opens_more( $built, $sent ) ) {
+			return $clean;
+		}
+		$known        = array();
+		self::$markup = array();
+		self::list_parts( self::page_of( $built ), $known );
+		$page = self::block_as_built( self::page_of( $sent ), self::page_of( $clean ), $known );
+		if ( null === $page ) {
+			return $clean;
+		}
+		$out = '';
+		foreach ( self::pieces( $page ) as $i => $piece ) {
+			$out .= $piece . ( isset( $page['innerBlocks'][ $i ] ) ? serialize_block( $page['innerBlocks'][ $i ] ) : '' );
+		}
+		return $out;
+	}
+
+	/**
+	 * Whether the content opens an element that changes how the markup after it is read, and the page does not.
+	 *
+	 * A formula left open in one block, say, runs on into the next, where a
+	 * script would stop being one and the text in it would become markup.
+	 *
+	 * @param string $built Content as saved now.
+	 * @param string $sent  Content as sent.
+	 * @return bool
+	 */
+	private static function opens_more( $built, $sent ) {
+		$was = self::opened( $built );
+		$now = self::opened( $sent );
+		if ( null === $was || null === $now ) {
+			return true;
+		}
+		foreach ( $now as $name => $count ) {
+			$before = isset( $was[ $name ] ) ? $was[ $name ] : array( 0, 0 );
+			if ( $count[0] > $before[0] || $count[0] - $count[1] > $before[0] - $before[1] ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * How often the content opens and closes each element that changes how the markup after it is read.
+	 *
+	 * A formula or a title that is plainly closed again in the same piece of
+	 * markup is left out: nothing after it is read differently.
+	 *
+	 * @param string $content Post content.
+	 * @return array|null Element => array( opened, closed ), or null when it cannot be told.
+	 */
+	private static function opened( $content ) {
+		$texts = array();
+		self::list_texts( self::page_of( $content ), $texts );
+		$count = array();
+		foreach ( $texts as $text ) {
+			if ( false === strpos( $text, '<' ) && false === stripos( $text, 'u003c' ) ) {
+				continue;
+			}
+			if ( false !== strpos( $text, "\0" ) ) {
+				return null;
+			}
+			// From the inside out. What is taken out leaves a mark, or the text on either side could join up into a tag.
+			for ( $depth = 0, $taken = 1; $taken && $depth < 40; $depth++ ) {
+				$text = preg_replace( self::CLOSED_AGAIN, "\0", $text, -1, $taken );
+				if ( null === $text ) {
+					return null;
+				}
+			}
+			$text = strtr( $text, array( '\\u003c' => '<', '\\u003e' => '>', '\\u002f' => '/', '\\/' => '/' ) );
+			// Cleaning makes a tag of a badly written start (<math"), but not of a badly written end.
+			if ( false === preg_match_all( '#<(/?)(math|template|select|textarea|title|xmp|noembed|noframes|noscript|plaintext)\b([\s/>]?)#i', $text, $found, PREG_SET_ORDER ) ) {
+				return null;
+			}
+			foreach ( $found as $tag ) {
+				if ( '' !== $tag[1] && '' === $tag[3] ) {
+					continue;
+				}
+				$name = strtolower( $tag[2] );
+				if ( ! isset( $count[ $name ] ) ) {
+					$count[ $name ] = array( 0, 0 );
+				}
+				++$count[ $name ][ '' === $tag[1] ? 0 : 1 ];
+			}
+		}
+		return $count;
+	}
+
+	/**
+	 * Lists every piece of text in a block: its own markup, its settings and their names.
+	 *
+	 * @param array    $block Block, as from parse_blocks().
+	 * @param string[] $texts Filled in.
+	 * @return void
+	 */
+	private static function list_texts( $block, &$texts ) {
+		foreach ( self::pieces( $block ) as $piece ) {
+			$texts[] = $piece;
+		}
+		$left = array( $block['attrs'] );
+		while ( $left ) {
+			foreach ( (array) array_pop( $left ) as $key => $value ) {
+				$texts[] = (string) $key;
+				if ( is_array( $value ) ) {
+					$left[] = $value;
+				} elseif ( is_string( $value ) ) {
+					$texts[] = $value;
+				}
+			}
+		}
+		foreach ( $block['innerBlocks'] as $child ) {
+			self::list_texts( $child, $texts );
+		}
+	}
+
+	/**
+	 * Whether a save would lose parts of the page's design to the cleaning, because they cannot safely be put back.
+	 *
+	 * @param object $post    The page as saved.
+	 * @param string $content Content being saved, before it is cleaned.
+	 * @return bool
+	 */
+	private static function spoils( $post, $content ) {
+		if ( ! function_exists( 'parse_blocks' ) || ! self::opens_more( $post->post_content, $content ) ) {
+			return false;
+		}
+		return self::cleaned( $post, $post->post_content ) !== $post->post_content;
+	}
+
+	/**
+	 * Some content as WordPress cleans it for the person saving.
+	 *
+	 * @param object $post    The page as saved.
+	 * @param string $content Content.
+	 * @return string
+	 */
+	private static function cleaned( $post, $content ) {
+		if ( ! function_exists( 'sanitize_post_field' ) ) {
+			return $content;
+		}
+		return wp_unslash( sanitize_post_field( 'post_content', wp_slash( $content ), (int) $post->ID, 'db' ) );
+	}
+
+	/**
+	 * A page as one block around its sections, with whatever is outside them as its own markup.
+	 *
+	 * @param string $content Post content.
+	 * @return array Block, as from parse_blocks().
+	 */
+	private static function page_of( $content ) {
+		$page = array(
+			'blockName'    => null,
+			'attrs'        => array(),
+			'innerBlocks'  => array(),
+			'innerContent' => array(),
+		);
+		foreach ( parse_blocks( $content ) as $block ) {
+			if ( null === $block['blockName'] ) {
+				$page['innerContent'][] = $block['innerHTML'];
+			} else {
+				$page['innerContent'][] = null;
+				$page['innerBlocks'][]  = $block;
+			}
+		}
+		return $page;
+	}
+
+	/**
+	 * A block's own markup: what is before each child, then what is after the last.
+	 *
+	 * WordPress leaves a piece out when it is empty, so cleaning one away would
+	 * otherwise move the rest along.
+	 *
+	 * @param array $block Block, as from parse_blocks().
+	 * @return string[] Always one more than it has children.
+	 */
+	private static function pieces( $block ) {
+		$out = array( '' );
+		foreach ( $block['innerContent'] as $piece ) {
+			if ( is_string( $piece ) ) {
+				$out[ count( $out ) - 1 ] .= $piece;
+			} else {
+				$out[] = '';
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Lists every setting and piece of markup in a block, by the kind of block and the place in it.
+	 *
+	 * @param array $block Block, as from parse_blocks().
+	 * @param array $known Filled in: place => values.
+	 * @return void
+	 */
+	private static function list_parts( $block, &$known ) {
+		$name = (string) $block['blockName'];
+		self::list_values( $block['attrs'], $name . ' @', $known );
+		foreach ( self::pieces( $block ) as $piece ) {
+			// Markup that opens a script or the like before a child block would make code of the child's words.
+			if ( ! $block['innerBlocks'] || ! preg_match( self::RAW_TEXT, $piece ) ) {
+				$known[ $name ][] = $piece;
+			}
+		}
+		foreach ( $block['innerBlocks'] as $child ) {
+			self::list_parts( $child, $known );
+		}
+	}
+
+	/**
+	 * Lists a setting and everything inside it.
+	 *
+	 * @param mixed  $value Setting.
+	 * @param string $place Where it is. The items of a list share a place.
+	 * @param array  $known Filled in: place => values.
+	 * @return void
+	 */
+	private static function list_values( $value, $place, &$known ) {
+		$known[ $place ][] = $value;
+		foreach ( is_array( $value ) ? $value : array() as $key => $inner ) {
+			self::list_values( $inner, $place . '/' . ( is_int( $key ) ? '*' : $key ), $known );
+		}
+	}
+
+	/**
+	 * A cleaned block with the parts already on the page put back, or null when
+	 * the cleaning changed which blocks there are.
+	 *
+	 * @param array $sent  Block as sent.
+	 * @param array $clean Block as cleaned.
+	 * @param array $known From list_parts().
+	 * @return array|null
+	 */
+	private static function block_as_built( $sent, $clean, $known ) {
+		if ( $sent['blockName'] !== $clean['blockName'] || count( $sent['innerBlocks'] ) !== count( $clean['innerBlocks'] ) ) {
+			return null;
+		}
+		$name           = (string) $clean['blockName'];
+		$clean['attrs'] = self::value_as_built( $sent['attrs'], $clean['attrs'], $name . ' @', $known );
+		$from           = self::pieces( $sent );
+		$inside         = array();
+		foreach ( self::pieces( $clean ) as $i => $piece ) {
+			if ( $i ) {
+				$inside[] = null;
+			}
+			$inside[] = self::value_as_built( $from[ $i ], $piece, $name, $known );
+		}
+		$clean['innerContent'] = $inside;
+		foreach ( $clean['innerBlocks'] as $i => $child ) {
+			$child = self::block_as_built( $sent['innerBlocks'][ $i ], $child, $known );
+			if ( null === $child ) {
+				return null;
+			}
+			$clean['innerBlocks'][ $i ] = $child;
+		}
+		return $clean;
+	}
+
+	/**
+	 * A cleaned setting or piece of markup, with what is already on the page put back.
+	 *
+	 * @param mixed  $sent  As sent.
+	 * @param mixed  $clean As cleaned.
+	 * @param string $place Where it is.
+	 * @param array  $known From list_parts().
+	 * @return mixed
+	 */
+	private static function value_as_built( $sent, $clean, $place, $known ) {
+		if ( $sent === $clean ) {
+			return $clean;
+		}
+		$here = isset( $known[ $place ] ) ? $known[ $place ] : array();
+		if ( in_array( $sent, $here, true ) ) {
+			return $sent;
+		}
+		if ( is_array( $sent ) && is_array( $clean ) ) {
+			$out = array();
+			foreach ( $sent as $key => $value ) {
+				$at = $place . '/' . ( is_int( $key ) ? '*' : $key );
+				if ( array_key_exists( $key, $clean ) ) {
+					$out[ $key ] = self::value_as_built( $value, $clean[ $key ], $at, $known );
+				} elseif ( isset( $known[ $at ] ) && in_array( $value, $known[ $at ], true ) ) {
+					// Cleaning took it out, or wrote its name another way.
+					$out[ $key ] = $value;
+					unset( $clean[ wp_kses_post( (string) $key ) ] );
+				}
+			}
+			return $out + $clean;
+		}
+		return is_string( $sent ) && is_string( $clean ) ? self::words_as_built( $sent, $clean, $here, $place ) : $clean;
+	}
+
+	/**
+	 * Cleaned words, with the tags and drawings round them put back as the page has them.
+	 *
+	 * Each one is swapped for a word nobody could have typed, the rest is
+	 * cleaned, and the word is swapped back, so nothing new gets past WordPress.
+	 *
+	 * @param string  $sent  Markup as sent.
+	 * @param string  $clean The same, cleaned.
+	 * @param mixed[] $here  What the page has in the same place.
+	 * @param string  $place That place.
+	 * @return string
+	 */
+	private static function words_as_built( $sent, $clean, $here, $place ) {
+		// Cleaned by something other than wp_kses(), so there is no telling what must stay out.
+		if ( false === strpos( $sent, '<' ) || wp_kses_post( $sent ) !== $clean ) {
+			return $clean;
+		}
+		// Read once for each place, or a page where hundreds of blocks change would read itself hundreds of times.
+		if ( ! isset( self::$markup[ $place ] ) ) {
+			$tags   = array();
+			$whole  = array();
+			$orders = array();
+			foreach ( array_unique( array_filter( $here, 'is_string' ) ) as $value ) {
+				if ( false !== strpos( $value, '<' ) ) {
+					self::list_markup( $value, $tags, $whole );
+					$orders[ self::order_of( $value ) ] = true;
+				}
+			}
+			self::$markup[ $place ] = array( $tags, $whole, $orders );
+		}
+		list( $tags, $whole, $orders ) = self::$markup[ $place ];
+		// Inside some elements a script is not read as a script, so what is only text in it could start to count:
+		// they have to come in the order the page has them, or not be there.
+		if ( $whole && ! isset( $orders[ self::order_of( $sent ) ] ) && '' !== self::order_of( strtr( $sent, array_fill_keys( array_keys( $whole ), '' ) ) ) ) {
+			$whole = array();
+		}
+		$word   = 'bwpl' . bin2hex( random_bytes( 12 ) ) . 'x';
+		$kept   = array();
+		$keep   = function ( $part ) use ( $word, &$kept ) {
+			$key          = $word . count( $kept ) . 'x';
+			$kept[ $key ] = $part;
+			return $key;
+		};
+		$pieces = wp_html_split( $sent );
+		$out    = '';
+		$at     = 0;
+		$skip   = 0;
+		$ends   = $whole ? array_flip( self::ends_of( $pieces ) ) : array();
+		foreach ( $pieces as $piece ) {
+			$from = $at;
+			$at  += strlen( $piece );
+			if ( $from < $skip ) {
+				continue;
+			}
+			if ( $whole && preg_match( '#^<(?:svg|script|style|iframe)\b#i', $piece ) ) {
+				foreach ( $whole as $part => $yes ) {
+					if ( isset( $ends[ $from + strlen( $part ) ] ) && 0 === substr_compare( $sent, $part, $from, strlen( $part ) ) ) {
+						$out .= $keep( $part );
+						$skip = $from + strlen( $part );
+						continue 2;
+					}
+				}
+			}
+			$out .= isset( $tags[ $piece ] ) ? $keep( $piece ) : $piece;
+		}
+		if ( ! $kept ) {
+			return $clean;
+		}
+		$pieces = wp_html_split( wp_kses_post( $out ) );
+		foreach ( $pieces as $i => $piece ) {
+			// Only ever between tags, never inside one.
+			if ( '' !== $piece && '<' !== $piece[0] ) {
+				$pieces[ $i ] = strtr( $piece, $kept );
+			}
+		}
+		$out = implode( '', $pieces );
+		return false === strpos( $out, $word ) ? $out : $clean;
+	}
+
+	/**
+	 * The tags in some markup that change how what is in or after them is read, in order.
+	 *
+	 * @param string $html Markup.
+	 * @return string
+	 */
+	private static function order_of( $html ) {
+		preg_match_all( '#</?(?:math|svg|template|select|script|style|iframe|textarea|title|xmp|noembed|noframes|noscript|plaintext)\b#i', $html, $found );
+		return strtolower( implode( ' ', $found[0] ) );
+	}
+
+	/**
+	 * Where each piece of some markup ends.
+	 *
+	 * @param string[] $pieces Pieces, in order.
+	 * @return int[]
+	 */
+	private static function ends_of( $pieces ) {
+		$at  = 0;
+		$out = array();
+		foreach ( $pieces as $piece ) {
+			$at   += strlen( $piece );
+			$out[] = $at;
+		}
+		return $out;
+	}
+
+	/**
+	 * Lists the tags in some markup, and its drawings, scripts, styles and frames whole.
+	 *
+	 * Only what a browser reads as markup. A tag written inside a script, a
+	 * comment or a quoted value does nothing there, so it is not listed: put
+	 * back somewhere else, it would start to. Reading stops at anything that
+	 * does not end.
+	 *
+	 * @param string $html  Markup on the page.
+	 * @param array  $tags  Filled in: tag => true.
+	 * @param array  $whole Filled in: element, from its start tag to its end tag => true.
+	 * @return void
+	 */
+	private static function list_markup( $html, &$tags, &$whole ) {
+		$at = 0;
+		while ( true ) {
+			$token = self::next_token( $html, $at );
+			if ( null === $token || $token['bad'] ) {
+				return;
+			}
+			// A browser reads "<!" or "</" before anything but a tag's name as a comment, up to the next bracket.
+			if ( 1 === preg_match( '#<!|</[^a-z]#i', substr( $html, $at, $token['start'] - $at ), $odd, PREG_OFFSET_CAPTURE ) ) {
+				$end = strpos( $html, '>', $at + $odd[0][1] + 2 );
+				if ( false === $end ) {
+					return;
+				}
+				$at = $end + 1;
+				continue;
+			}
+			$at = $token['end'];
+			if ( null === $token['name'] ) {
+				continue;
+			}
+			$name = $token['name'];
+			$tag  = substr( $html, $token['start'], $token['end'] - $token['start'] );
+			if ( preg_match( self::RAW_TEXT, $tag ) || 'svg' === $name ) {
+				if ( $token['close'] ) {
+					continue;
+				}
+				if ( 1 !== preg_match( '#</' . $name . '(?:\s[^<>]*)?>#i', $html, $end, PREG_OFFSET_CAPTURE, $at ) ) {
+					return;
+				}
+				$at   = $end[0][1] + strlen( $end[0][0] );
+				$part = substr( $html, $token['start'], $at - $token['start'] );
+				if ( 'svg' === $name ? self::is_plain_svg( $part ) : in_array( $name, array( 'script', 'style', 'iframe' ), true ) ) {
+					$whole[ $part ] = true;
+				}
+				continue;
+			}
+			if ( 'template' === $name ) {
+				// Nothing in one is on the page until a script puts it there, and where it ends is not worth the risk of guessing.
+				return;
+			}
+			// A drawing's or a formula's own tags only mean anything inside it.
+			if ( 'math' !== $name && 1 === preg_match( self::PLAIN_TAG, $tag, $plain ) && $plain[0] === $tag ) {
+				$tags[ $tag ] = true;
+			}
+		}
+	}
+
+	/**
+	 * Whether a drawing is nothing but well written tags and words, with no drawing, comment, script or style in it.
+	 *
+	 * @param string $svg From its start tag to its end tag.
+	 * @return bool
+	 */
+	private static function is_plain_svg( $svg ) {
+		if ( false !== stripos( $svg, '<svg', 4 ) || 1 === preg_match( '#<(?:script|style|foreignObject)\b|<!#i', $svg ) ) {
+			return false;
+		}
+		$left = preg_replace( self::PLAIN_TAG, '', $svg );
+		return is_string( $left ) && false === strpbrk( $left, '<>' );
 	}
 
 	/**
@@ -3752,6 +4293,48 @@ final class Lock {
 			$response->set_data( $data );
 		}
 		return $response;
+	}
+
+	/**
+	 * Puts back what cleaning changed of a locked page that the person did not touch.
+	 *
+	 * @param array $data    Slashed post data about to be written, cleaned.
+	 * @param array $postarr The full post array, including ID.
+	 * @param array $sent    The same, slashed, before WordPress cleaned it.
+	 * @return array
+	 */
+	public static function put_back( $data, $postarr, $sent = array() ) {
+		if ( ! isset( $data['post_content'], $sent['post_content'] ) || $sent['post_content'] === $data['post_content'] ) {
+			return $data;
+		}
+		$page_id = isset( $postarr['ID'] ) ? (int) $postarr['ID'] : 0;
+		// A copy of a locked page (a revision or an autosave) is cleaned the same way, so it is put right the same way.
+		if ( isset( $data['post_type'], $data['post_parent'] ) && 'revision' === $data['post_type'] ) {
+			$page_id = (int) $data['post_parent'];
+		}
+		$page = $page_id && self::applies( $page_id ) ? get_post( $page_id ) : null;
+		if ( $page && $page_id === ( isset( $postarr['ID'] ) ? (int) $postarr['ID'] : 0 ) && self::spoils( $page, wp_unslash( $sent['post_content'] ) ) ) {
+			$data['post_content'] = wp_slash( $page->post_content );
+			self::$dropped        = $page_id;
+			self::$dropped_why    = self::cleaned_message();
+			return $data;
+		}
+		if ( $page ) {
+			$data['post_content'] = wp_slash( self::as_built( $page->post_content, wp_unslash( $sent['post_content'] ), wp_unslash( $data['post_content'] ) ) );
+		}
+		return $data;
+	}
+
+	/**
+	 * The same again for a copy of a locked page, once Spectra has been over it.
+	 *
+	 * @param array $data    Slashed post data about to be written, cleaned.
+	 * @param array $postarr The full post array, including ID.
+	 * @param array $sent    The same, slashed, before WordPress cleaned it.
+	 * @return array
+	 */
+	public static function put_back_in_copy( $data, $postarr, $sent = array() ) {
+		return isset( $data['post_type'] ) && 'revision' === $data['post_type'] ? self::put_back( $data, $postarr, $sent ) : $data;
 	}
 
 	/**
@@ -3814,8 +4397,12 @@ final class Lock {
 	public static function redirect_post_location( $location, $post_id ) {
 		if ( self::$dropped && self::$dropped === (int) $post_id ) {
 			self::$dropped = 0;
-			// 'style' says the sections were fine and a Spectra block's style was not.
-			$location = add_query_arg( 'blueworx_page_locked', self::style_message() === self::$dropped_why ? 'style' : '1', remove_query_arg( 'message', $location ) );
+			// 'style' says the sections were fine and a Spectra block's style was not, 'code' that cleaning would have changed the design.
+			$why      = array(
+				self::style_message()   => 'style',
+				self::cleaned_message() => 'code',
+			);
+			$location = add_query_arg( 'blueworx_page_locked', isset( $why[ self::$dropped_why ] ) ? $why[ self::$dropped_why ] : '1', remove_query_arg( 'message', $location ) );
 		}
 		return $location;
 	}
@@ -3844,6 +4431,8 @@ final class Lock {
 		}
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only picks which message to show.
 		$message = 'style' === $_GET['blueworx_page_locked'] ? self::style_message() : self::message();
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only picks which message to show.
+		$message = 'code' === $_GET['blueworx_page_locked'] ? self::cleaned_message() : $message;
 		echo '<div class="notice notice-error"><p>' . esc_html( $message ) . '</p></div>';
 	}
 

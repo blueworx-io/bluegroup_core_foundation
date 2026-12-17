@@ -1,5 +1,12 @@
 # Changelog
 
+## Page lock 1.2.2: a Client Admin's edits are no longer lost
+
+- WordPress cleans the HTML of a login that may not save raw HTML, such as the theme's Client Admin. On a locked page with a highlighted word, custom CSS, an inline drawing or similar, the lock took that for a style change: the person's words were dropped while the save said it had worked. Their words are now saved.
+- The parts of the page they did not touch stay exactly as built. Anything they add is still cleaned.
+- If cleaning would still change the design, the save is refused with a message instead of being dropped.
+- Adding a formula with the editor's Math button leaves the rest of the page as built.
+
 ## Page lock 1.2.1: a client's text edit no longer widens a section
 
 - Opening a page, Spectra makes a container full width if it was saved without a width. A client's save kept that, so a narrow section could stretch across the page. The lock now takes it off again, and the editor shows the section as built. The same goes for a container inside a standard group, where a client's save used to be refused.
