@@ -243,8 +243,9 @@ final class Lock {
 	const FILLED_IN = array( 'block_id', 'spectraId' );
 
 	/**
-	 * What Spectra's editor sets by itself on a top-level container that was saved
-	 * without it. Only that exact value, only there, only where the block had none.
+	 * What Spectra's editor sets by itself, both together, on a container that is in no other Spectra block and was
+	 * saved without its root flag. Only those exact values, only there. A save with them goes through, so the words can
+	 * be changed, but they are taken off again: full width would stretch a section that was built narrow.
 	 */
 	const EDITOR_ADDS = array(
 		'spectra/container' => array(
@@ -273,6 +274,9 @@ final class Lock {
 		'spectra/content'         => array( 'tagName' => array( 'span', 'p' ) ),
 	);
 
+	/** Attributes that lay out or hide the words they are on, besides class and style. */
+	const LAYOUT_ATTRS = array( 'align', 'valign', 'width', 'height', 'hidden', 'bgcolor', 'border' );
+
 	/** Elements in a block's markup that are style whatever they carry: a style element, a script, a stylesheet and a font. */
 	const STYLE_TAGS = 'style|script|link|font';
 
@@ -294,7 +298,7 @@ final class Lock {
 	 *
 	 * @var string
 	 */
-	private static $version = '1.2.0';
+	private static $version = '1.2.1';
 
 	/**
 	 * True while the lock writes its own flag, so its own guard lets it through.
@@ -755,7 +759,7 @@ final class Lock {
 				return true;
 			}
 		}
-		return self::restyled( $was, $now, self::style_namespaces(), $content, true );
+		return self::restyled( $was, $now, self::style_namespaces(), $content, true, true );
 	}
 
 	/**
@@ -766,9 +770,10 @@ final class Lock {
 	 * @param string[] $namespaces Namespaces whose style is kept.
 	 * @param string[] $content    Settings that may change.
 	 * @param bool     $top        Whether the blocks are straight on the page.
+	 * @param bool     $clear      Whether the blocks are in no Spectra block.
 	 * @return bool
 	 */
-	private static function restyled( $was, $now, $namespaces, $content, $top = false ) {
+	private static function restyled( $was, $now, $namespaces, $content, $top = false, $clear = false ) {
 		foreach ( $now['children'] as $i => $child ) {
 			if ( ! isset( $was['children'][ $i ] ) ) {
 				continue;
@@ -781,7 +786,7 @@ final class Lock {
 				if ( is_array( $before ) && is_array( $after ) ) {
 					$fills = self::FILLED_IN;
 					$adds  = array();
-					if ( $top && isset( self::EDITOR_ADDS[ $child['name'] ] ) ) {
+					if ( $clear && isset( self::EDITOR_ADDS[ $child['name'] ] ) && empty( $before['isBlockRootParent'] ) ) {
 						$adds = self::EDITOR_ADDS[ $child['name'] ];
 					}
 					foreach ( $after as $key => $value ) {
@@ -811,12 +816,67 @@ final class Lock {
 			// The items of a list of plain items come and go, so they are not matched by where they sit.
 			$changed = self::plain( $old ) && self::plain( $child )
 				? self::restyles_items( $old, $child, $namespaces, $content )
-				: self::restyled( $old, $child, $namespaces, $content );
+				: self::restyled( $old, $child, $namespaces, $content, false, $clear && ! self::is_spectra( $child['name'] ) );
 			if ( $changed ) {
 				return true;
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * Whether a block is one of Spectra's, the way Spectra's editor tells.
+	 *
+	 * @param string $name Block name.
+	 * @return bool
+	 */
+	private static function is_spectra( $name ) {
+		return false !== strpos( $name, 'spectra' );
+	}
+
+	/**
+	 * Content without what Spectra's editor added to its containers by opening the page.
+	 *
+	 * Only for a save that was let through, so the sections are where they were
+	 * and a container is matched by its place.
+	 *
+	 * @param string $before Content as saved.
+	 * @param string $after  Content being saved.
+	 * @return string
+	 */
+	private static function without_additions( $before, $after ) {
+		$was = array();
+		$now = array();
+		self::list_ids( self::read( $before ), '', $was );
+		self::list_ids( self::read( $after ), '', $now );
+		$added = array();
+		foreach ( $now as $id => $node ) {
+			$id = (string) $id;
+			if ( ! isset( self::EDITOR_ADDS[ $node['name'] ], $was[ $id ] ) || $was[ $id ]['name'] !== $node['name'] ) {
+				continue;
+			}
+			for ( $at = strrpos( $id, '.' ); false !== $at; $at = strrpos( substr( $id, 0, $at ), '.' ) ) {
+				if ( self::is_spectra( $now[ substr( $id, 0, $at ) ]['name'] ) ) {
+					continue 2;
+				}
+			}
+			$added[ $id ] = array_diff_key( self::EDITOR_ADDS[ $node['name'] ], (array) json_decode( $was[ $id ]['attrs'], true ) );
+		}
+		return self::each_block(
+			$after,
+			function ( $attrs, $id ) use ( $added ) {
+				foreach ( isset( $added[ $id ] ) ? $added[ $id ] : array() as $key => $value ) {
+					$settings = json_decode( $attrs );
+					if ( ! is_object( $settings ) || ! isset( $settings->{$key} ) || $settings->{$key} !== $value ) {
+						continue;
+					}
+					unset( $settings->{$key} );
+					$one   = '"' . $key . '"\s*:\s*' . preg_quote( json_encode( $value ), '/' );
+					$attrs = get_object_vars( $settings ) ? self::rewrite( $attrs, ',\s*' . $one . '|' . $one . '\s*,\s*', '', $settings ) : '';
+				}
+				return $attrs;
+			}
+		);
 	}
 
 	/**
@@ -920,9 +980,8 @@ final class Lock {
 			$name = $tokens[0]['name'];
 			if ( ! $tokens[0]['end'] ) {
 				if ( ! in_array( $name, explode( '|', self::VOID_ALL ), true ) ) {
-					$style  = array_filter( array_intersect_key( $tokens[0]['attrs'], array( 'class' => 1, 'style' => 1 ) ), 'strlen' );
-					ksort( $style );
-					$open[] = array( $name, $style ? $name . json_encode( $style ) : '' );
+					$style  = self::look_of_words( $tokens[0] );
+					$open[] = array( $name, null === $style ? '' : $name . json_encode( $style ) );
 				}
 				continue;
 			}
@@ -955,15 +1014,31 @@ final class Lock {
 				continue;
 			}
 			foreach ( self::html_tokens( $value ) as $token ) {
-				$whole = isset( self::words( self::STYLE_TAGS . '|svg|math' )[ $token['name'] ] );
-				$style = $whole ? $token['attrs'] : array_intersect_key( $token['attrs'], array( 'class' => 1, 'style' => 1 ) );
-				if ( ! $token['end'] && ( $whole || array_filter( $style, 'strlen' ) ) ) {
-					ksort( $style );
+				$style = self::look_of_words( $token );
+				if ( ! $token['end'] && null !== $style ) {
 					$out[] = $token['name'] . ' ' . json_encode( $style ) . ( isset( $token['text'] ) ? $token['text'] : '' );
 				}
 			}
 		}
 		return $out;
+	}
+
+	/**
+	 * What an element written into some words does to how they look or are laid out.
+	 *
+	 * Bold, italics, links and line breaks do nothing to it. Anything that is not
+	 * part of a line of words (a heading, a table, a rule) does by being there.
+	 *
+	 * @param array $token Start tag from html_tokens().
+	 * @return array|null The attributes that count, or null when it does nothing.
+	 */
+	private static function look_of_words( $token ) {
+		$whole = isset( self::words( self::STYLE_TAGS . '|svg|math' )[ $token['name'] ] );
+		$style = $whole ? $token['attrs'] : array_intersect_key( $token['attrs'], array( 'class' => 1, 'style' => 1 ) );
+		$style = $whole ? $style : array_filter( $style, 'strlen' );
+		$style = $style + array_intersect_key( $token['attrs'], array_flip( self::LAYOUT_ATTRS ) );
+		ksort( $style );
+		return $style || $whole || ! isset( self::words( self::INLINE )[ $token['name'] ] ) ? $style : null;
 	}
 
 	/**
@@ -3621,6 +3696,13 @@ final class Lock {
 				return $data;
 			}
 		}
+		if ( $post_id && ! empty( $existing ) ) {
+			$kept = self::without_additions( $existing->post_content, $content );
+			if ( $kept !== $content ) {
+				$content              = $kept;
+				$data['post_content'] = wp_slash( $kept );
+			}
+		}
 		$type = isset( $data['post_type'] ) ? $data['post_type'] : '';
 		if ( 'revision' === $type && ! empty( $data['post_parent'] ) ) {
 			$type = get_post_type( $data['post_parent'] );
@@ -3705,7 +3787,8 @@ final class Lock {
 	 * Standard WordPress blocks (not the ones that run raw code), Spectra,
 	 * SureForms, and the site's own blocks. The site's own namespaces are
 	 * `bwx` and `blueworx` unless the site names them with the
-	 * `blueworx_page_lock_section_namespaces` filter.
+	 * `blueworx_page_lock_section_namespaces` filter. The items of a list the lock
+	 * frees are offered whatever their namespace, or nobody could add one.
 	 *
 	 * @param string[] $names Every registered block name.
 	 * @return string[]
@@ -3713,11 +3796,12 @@ final class Lock {
 	public static function section_blocks( $names ) {
 		$own        = apply_filters( 'blueworx_page_lock_section_namespaces', self::OWN_NAMESPACES );
 		$namespaces = array_merge( self::APPROVED_NAMESPACES, (array) $own );
+		$items      = array_merge( array(), ...array_values( self::lists() ) );
 		$out        = array();
 		foreach ( (array) $names as $name ) {
 			$name      = (string) $name;
 			$namespace = strstr( $name, '/', true );
-			if ( false !== $namespace && in_array( $namespace, $namespaces, true ) && ! in_array( $name, self::REFUSED_BLOCKS, true ) ) {
+			if ( false !== $namespace && ( in_array( $namespace, $namespaces, true ) || in_array( $name, $items, true ) ) && ! in_array( $name, self::REFUSED_BLOCKS, true ) ) {
 				$out[] = $name;
 			}
 		}
@@ -3771,7 +3855,7 @@ final class Lock {
 		wp_enqueue_script(
 			'blueworx-page-lock',
 			self::$url . 'v1/page-lock.js',
-			array( 'wp-plugins', 'wp-editor', 'wp-components', 'wp-data', 'wp-element', 'wp-hooks', 'wp-block-editor', 'wp-i18n' ),
+			array( 'wp-plugins', 'wp-editor', 'wp-components', 'wp-data', 'wp-element', 'wp-hooks', 'wp-block-editor', 'wp-blocks', 'wp-i18n' ),
 			self::$version,
 			true
 		);
@@ -3796,6 +3880,7 @@ final class Lock {
 					'unlocked' => __( 'Anyone who can edit this page can change its sections.', 'blueworx-page-lock' ),
 					'locked'   => __( 'This page is locked. You can change its words, images and links, but not add, move or remove sections.', 'blueworx-page-lock' ),
 					'address'     => __( 'Map address', 'blueworx-page-lock' ),
+					'readerLabel' => __( 'Label for screen readers', 'blueworx-page-lock' ),
 					'visibility'  => __( 'Show or hide', 'blueworx-page-lock' ),
 					'hideDesktop' => __( 'Hide on desktop', 'blueworx-page-lock' ),
 					'hideTablet'  => __( 'Hide on tablet', 'blueworx-page-lock' ),

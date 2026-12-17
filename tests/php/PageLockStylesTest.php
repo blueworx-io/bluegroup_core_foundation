@@ -508,4 +508,71 @@ final class PageLockStylesTest extends TestCase {
 		$style_first = self::text( '<strong>Hello</strong> <mark style="color:red" class="has-inline-color">big</mark> World' );
 		$this->assertFalse( Lock::refuses( $class_first, $style_first ), 'the same colour, written in another order' );
 	}
+
+	// What Spectra's editor adds is let through, but not kept where it changes the look.
+
+	/** What is stored after a client saves $now over $was. */
+	private function stored( string $was, string $now ): string {
+		$this->page( 7, $was );
+		$data = Lock::insert_guard( [ 'post_content' => wp_slash( $now ), 'post_type' => 'page' ], [ 'ID' => 7 ] );
+		return wp_unslash( $data['post_content'] );
+	}
+
+	public function test_full_width_spectras_editor_adds_is_not_kept(): void {
+		$was = '<!-- wp:spectra/container {"backgroundColor":"primary"} --><!-- wp:spectra/content {"text":"Old"} /--><!-- /wp:spectra/container -->';
+		$now = '<!-- wp:spectra/container {"align":"full","backgroundColor":"primary","isBlockRootParent":true} --><!-- wp:spectra/content {"text":"New"} /--><!-- /wp:spectra/container -->';
+		$this->assertFalse( Lock::refuses( $was, $now ), 'the words can still be saved' );
+		$this->assertSame( str_replace( 'Old', 'New', $was ), $this->stored( $was, $now ) );
+	}
+
+	public function test_full_width_is_taken_off_a_container_saved_with_no_settings(): void {
+		$was = '<!-- wp:spectra/container --><div></div><!-- /wp:spectra/container -->';
+		$now = '<!-- wp:spectra/container {"align":"full","isBlockRootParent":true} --><div></div><!-- /wp:spectra/container -->';
+		$this->assertSame( $was, $this->stored( $was, $now ) );
+	}
+
+	public function test_a_container_that_was_already_full_width_stays_so(): void {
+		$was = '<!-- wp:spectra/container {"align":"full","isBlockRootParent":true} --><!-- wp:spectra/content {"text":"Old"} /--><!-- /wp:spectra/container -->';
+		$now = str_replace( 'Old', 'New', $was );
+		$this->assertSame( $now, $this->stored( $was, $now ) );
+	}
+
+	public function test_full_width_set_by_hand_on_a_container_that_has_its_root_flag_is_refused(): void {
+		// Spectra only adds the width together with the flag, so on its own it was chosen.
+		$was = '<!-- wp:spectra/container {"isBlockRootParent":true} --><div></div><!-- /wp:spectra/container -->';
+		$this->assertTrue( Lock::refuses( $was, str_replace( '{', '{"align":"full",', $was ) ) );
+	}
+
+	public function test_a_container_inside_a_standard_group_is_filled_in_too_and_not_kept(): void {
+		$was = '<!-- wp:group --><div class="wp-block-group"><!-- wp:spectra/container --><!-- wp:spectra/content {"text":"Old"} /--><!-- /wp:spectra/container --></div><!-- /wp:group -->';
+		$now = str_replace( [ '<!-- wp:spectra/container --><!-- wp:spectra/content', 'Old' ], [ '<!-- wp:spectra/container {"align":"full","isBlockRootParent":true} --><!-- wp:spectra/content', 'New' ], $was );
+		$this->assertFalse( Lock::refuses( $was, $now ) );
+		$this->assertSame( str_replace( 'Old', 'New', $was ), $this->stored( $was, $now ) );
+	}
+
+	public function test_an_administrators_full_width_is_kept(): void {
+		$this->admin();
+		$now = '<!-- wp:spectra/container {"align":"full","isBlockRootParent":true} --><div></div><!-- /wp:spectra/container -->';
+		$this->assertSame( $now, $this->stored( '<!-- wp:spectra/container --><div></div><!-- /wp:spectra/container -->', $now ) );
+	}
+
+	// Layout written into the words.
+
+	public function test_layout_elements_cannot_be_written_into_a_text_setting(): void {
+		$was = self::text( 'One two' );
+		foreach ( [ '<div>One</div> two', '<h2>One</h2> two', 'One<hr> two', '<table><tr><td>One</td></tr></table> two', '<ul><li>One</li></ul> two', 'One <span hidden>two</span>' ] as $words ) {
+			$this->assertTrue( Lock::refuses( $was, self::text( $words ) ), $words );
+		}
+	}
+
+	public function test_formatting_links_and_line_breaks_in_a_text_setting_still_go_through(): void {
+		$this->assertFalse( Lock::refuses( self::text( 'One two' ), self::text( '<strong>One</strong><br><em>two</em> <a href="/x" target="_blank" rel="noopener">three</a> <sup>4</sup> <code>five</code>' ) ) );
+	}
+
+	public function test_layout_already_in_a_text_setting_stays_where_it_is(): void {
+		$was = self::text( '<h2>One</h2>two' );
+		$this->assertFalse( Lock::refuses( $was, self::text( '<h2>One more</h2>two' ) ), 'words in it' );
+		$this->assertFalse( Lock::refuses( $was, self::text( 'One two three' ) ), 'taken out with its words' );
+		$this->assertTrue( Lock::refuses( $was, self::text( '<h2>Onetwo</h2>' ) ), 'stretched over the same words' );
+	}
 }

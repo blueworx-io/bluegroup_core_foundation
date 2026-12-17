@@ -54,12 +54,20 @@
 		if ( ! hidingStyles ) {
 			return;
 		}
-		// Spectra's own button for turning text into a heading, named in the
-		// person's language. The server keeps the tag as built.
+		// Spectra's own toolbar buttons for turning text into a heading, for the
+		// layout of a container and for its width, named in the person's
+		// language. The server keeps all three as built.
 		if ( wp.i18n ) {
-			var tagButton = document.createElement( 'style' );
-			tagButton.textContent = 'body.' + styleClass + ' .block-editor-block-toolbar [aria-label=' + JSON.stringify( wp.i18n.__( 'Change HTML tag', 'spectra-blocks' ) ) + ']{display:none!important}';
-			document.head.appendChild( tagButton );
+			var __ = wp.i18n.__;
+			var buttons = document.createElement( 'style' );
+			buttons.textContent = [
+				__( 'Change HTML tag', 'spectra-blocks' ),
+				__( 'Change Layout', 'spectra-blocks' ),
+				__( 'Align', 'spectra-blocks' ),
+			].map( function ( label ) {
+				return 'body.' + styleClass + ' .block-editor-block-toolbar [aria-label=' + JSON.stringify( label ) + ']';
+			} ).join( ',' ) + '{display:none!important}';
+			document.head.appendChild( buttons );
 		}
 		var last = null;
 		wp.data.subscribe( function () {
@@ -129,8 +137,41 @@
 		);
 	}
 
-	// A map's address is content, and Spectra offers it only in the sidebar.
-	function AddressControl( props ) {
+	// Opening a page, Spectra makes a container full width if it was saved without
+	// its root flag. The server does not keep that, so the editor does not show it.
+	function KeepWidth( props ) {
+		var built = wp.element.useRef( ! props.attributes.align && ! props.attributes.isBlockRootParent );
+		var align = props.attributes.align;
+		wp.element.useEffect( function () {
+			if ( built.current && 'full' === align ) {
+				var editor = wp.data.dispatch( 'core/block-editor' );
+				editor.__unstableMarkNextChangeAsNotPersistent();
+				editor.updateBlockAttributes( props.clientId, { align: undefined } );
+			}
+		}, [ align ] );
+		return null;
+	}
+
+	// The setting that names a block for screen readers, where Spectra would offer
+	// one in the sidebar: a button that is only an icon, or an icon that is not decoration.
+	function labelSetting( props ) {
+		var a = props.attributes;
+		var type = wp.blocks && wp.blocks.getBlockType( props.name );
+		var has = ( type && type.attributes ) || {};
+		if ( has.hoverIconAriaLabel && a.showIconOnHover && a.hoverIcon && ! a.showText ) {
+			return 'hoverIconAriaLabel';
+		}
+		if ( has.ariaLabel && has.showText && ! a.showText ) {
+			return 'ariaLabel';
+		}
+		if ( has.accessibilityLabel && a.accessibilityMode && 'decorative' !== a.accessibilityMode ) {
+			return 'accessibilityLabel';
+		}
+		return '';
+	}
+
+	// One line of content that Spectra offers only in the sidebar, such as a map's address.
+	function TextControl( props ) {
 		return h(
 			wp.blockEditor.BlockControls,
 			{ group: 'other' },
@@ -138,8 +179,8 @@
 				popoverProps: { placement: 'bottom-start' },
 				renderToggle: function ( state ) {
 					return h( wp.components.ToolbarButton, {
-						icon: 'location',
-						label: config.copy.address,
+						icon: props.icon,
+						label: props.label,
 						onClick: state.onToggle,
 						isPressed: state.isOpen,
 						'aria-expanded': state.isOpen,
@@ -152,10 +193,12 @@
 						h( wp.components.TextControl, {
 							__nextHasNoMarginBottom: true,
 							__next40pxDefaultSize: true,
-							label: config.copy.address,
-							value: props.attributes.address || '',
+							label: props.label,
+							value: props.block.attributes[ props.setting ] || '',
 							onChange: function ( value ) {
-								props.setAttributes( { address: value } );
+								var next = {};
+								next[ props.setting ] = value;
+								props.block.setAttributes( next );
 							},
 						} )
 					);
@@ -167,15 +210,18 @@
 	if ( wp.hooks && wp.blockEditor && wp.blockEditor.BlockControls ) {
 		wp.hooks.addFilter( 'editor.BlockEdit', 'blueworx-page-lock/visibility', function ( BlockEdit ) {
 			return function ( props ) {
-				if ( ! hidingStyles || ! props.isSelected || ! keepsStyle( props.name ) ) {
+				if ( ! hidingStyles || ! keepsStyle( props.name ) ) {
 					return h( BlockEdit, props );
 				}
+				var setting = props.isSelected ? labelSetting( props ) : '';
 				return h(
 					wp.element.Fragment,
 					null,
 					h( BlockEdit, props ),
-					/\/google-map$/.test( props.name ) ? h( AddressControl, props ) : null,
-					h( VisibilityControl, props )
+					'spectra/container' === props.name ? h( KeepWidth, props ) : null,
+					props.isSelected && /\/google-map$/.test( props.name ) ? h( TextControl, { block: props, setting: 'address', icon: 'location', label: config.copy.address } ) : null,
+					setting ? h( TextControl, { block: props, setting: setting, icon: 'universal-access-alt', label: config.copy.readerLabel } ) : null,
+					props.isSelected ? h( VisibilityControl, props ) : null
 				);
 			};
 		} );

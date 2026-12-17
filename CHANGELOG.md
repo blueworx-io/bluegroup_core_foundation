@@ -1,5 +1,13 @@
 # Changelog
 
+## Page lock 1.2.1: a client's text edit no longer widens a section
+
+- Opening a page, Spectra makes a container full width if it was saved without a width. A client's save kept that, so a narrow section could stretch across the page. The lock now takes it off again, and the editor shows the section as built. The same goes for a container inside a standard group, where a client's save used to be refused.
+- Headings, tables, rules and other layout can no longer be written into a Spectra block's words by a connected tool. Bold, italics, links and line breaks still can.
+- Spectra's "Change Layout" and "Align" toolbar buttons are hidden from a client on a locked page, because their changes are refused.
+- A client can change the screen-reader label of a Spectra icon, or of a button that is only an icon, from the block's toolbar.
+- A list already built with the older Spectra can take new items. The older Spectra's other blocks are still not offered.
+
 ## Page lock 1.2.0: Spectra blocks keep their styles
 
 - On a locked page, a client (or a connected tool) can still change the words, links, images, alt text and show/hide of a Spectra block, but a save that changes its colours, spacing, fonts or layout is refused with a plain message. An administrator can still change anything.

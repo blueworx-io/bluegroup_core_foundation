@@ -92,6 +92,11 @@ final class PageLockApprovedBlocksTest extends TestCase {
 		);
 	}
 
+	public function test_an_item_of_a_list_the_lock_frees_is_offered_though_its_other_blocks_are_not(): void {
+		// The older Spectra is not approved, but a list already built with it can still take items.
+		$this->assertSame( [ 'uagb/icon-list-child' ], Lock::section_blocks( [ 'uagb/container', 'uagb/icon-list', 'uagb/icon-list-child' ] ) );
+	}
+
 	public function test_a_name_with_no_namespace_is_never_offered(): void {
 		$this->assertSame( [], Lock::section_blocks( [ 'paragraph', '' ] ) );
 	}
