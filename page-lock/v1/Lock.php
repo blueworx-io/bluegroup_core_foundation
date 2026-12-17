@@ -336,6 +336,13 @@ final class Lock {
 	private static $dropped = 0;
 
 	/**
+	 * The tags, and the whole elements, in each place of the page being saved.
+	 *
+	 * @var array
+	 */
+	private static $markup = array();
+
+	/**
 	 * Why that save was put back: the message to give.
 	 *
 	 * @var string
@@ -3785,7 +3792,8 @@ final class Lock {
 		if ( $sent === $clean || ! function_exists( 'parse_blocks' ) || ! function_exists( 'serialize_block' ) || ! function_exists( 'wp_kses_post' ) ) {
 			return $clean;
 		}
-		$known = array();
+		$known        = array();
+		self::$markup = array();
 		self::list_parts( self::page_of( $built ), $known );
 		$page = self::block_as_built( self::page_of( $sent ), self::page_of( $clean ), $known );
 		if ( null === $page ) {
@@ -3944,7 +3952,7 @@ final class Lock {
 			}
 			return $out + $clean;
 		}
-		return is_string( $sent ) && is_string( $clean ) ? self::words_as_built( $sent, $clean, $here ) : $clean;
+		return is_string( $sent ) && is_string( $clean ) ? self::words_as_built( $sent, $clean, $here, $place ) : $clean;
 	}
 
 	/**
@@ -3956,19 +3964,29 @@ final class Lock {
 	 * @param string  $sent  Markup as sent.
 	 * @param string  $clean The same, cleaned.
 	 * @param mixed[] $here  What the page has in the same place.
+	 * @param string  $place That place.
 	 * @return string
 	 */
-	private static function words_as_built( $sent, $clean, $here ) {
+	private static function words_as_built( $sent, $clean, $here, $place ) {
 		// Cleaned by something other than wp_kses(), so there is no telling what must stay out.
 		if ( false === strpos( $sent, '<' ) || wp_kses_post( $sent ) !== $clean ) {
 			return $clean;
 		}
-		$tags  = array();
-		$whole = array();
-		foreach ( $here as $value ) {
-			if ( is_string( $value ) && false !== strpos( $value, '<' ) ) {
-				self::list_markup( $value, $tags, $whole );
+		// Read once for each place, or a page where hundreds of blocks change would read itself hundreds of times.
+		if ( ! isset( self::$markup[ $place ] ) ) {
+			$tags  = array();
+			$whole = array();
+			foreach ( array_unique( array_filter( $here, 'is_string' ) ) as $value ) {
+				if ( false !== strpos( $value, '<' ) ) {
+					self::list_markup( $value, $tags, $whole );
+				}
 			}
+			self::$markup[ $place ] = array( $tags, $whole );
+		}
+		list( $tags, $whole ) = self::$markup[ $place ];
+		// Inside one of these a script is not read as a script, so what is only text in it could start to count.
+		if ( $whole && 0 !== preg_match( '#<(?:math|svg|template|select|script|style|iframe|textarea|title|xmp|noembed|noframes|noscript|plaintext)\b#i', strtr( $sent, array_fill_keys( array_keys( $whole ), '' ) ) ) ) {
+			$whole = array();
 		}
 		$word   = 'bwpl' . bin2hex( random_bytes( 12 ) ) . 'x';
 		$kept   = array();
@@ -4049,6 +4067,15 @@ final class Lock {
 			if ( null === $token || $token['bad'] ) {
 				return;
 			}
+			// A browser reads "<!" or "</" before anything but a tag's name as a comment, up to the next bracket.
+			if ( 1 === preg_match( '#<!|</[^a-z]#i', substr( $html, $at, $token['start'] - $at ), $odd, PREG_OFFSET_CAPTURE ) ) {
+				$end = strpos( $html, '>', $at + $odd[0][1] + 2 );
+				if ( false === $end ) {
+					return;
+				}
+				$at = $end + 1;
+				continue;
+			}
 			$at = $token['end'];
 			if ( null === $token['name'] ) {
 				continue;
@@ -4067,6 +4094,15 @@ final class Lock {
 				if ( 'svg' === $name ? self::is_plain_svg( $part ) : in_array( $name, array( 'script', 'style', 'iframe' ), true ) ) {
 					$whole[ $part ] = true;
 				}
+				continue;
+			}
+			if ( 'template' === $name ) {
+				// Nothing in one is on the page until a script puts it there.
+				$end = strripos( $html, '</template' );
+				if ( false === $end ) {
+					return;
+				}
+				$at = max( $at, $end );
 				continue;
 			}
 			// A drawing's or a formula's own tags only mean anything inside it.
