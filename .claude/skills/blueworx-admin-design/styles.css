@@ -643,13 +643,15 @@ input.bw-titleinput:focus{border-color:var(--bw-brand);box-shadow:none}
    — on a short screen it simply came to rest wherever the content stopped, with
    dead space below it and Save floating in the middle of the window. Fixed, it
    is in the same place on every screen whatever the content does. */
-.bw-savebar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:var(--bw-space-7);padding:var(--bw-space-7) var(--bw-pad);background:var(--bw-surface-card);border-top:1px solid var(--bw-border);box-shadow:var(--bw-shadow-bar)}
+.bw-savebar{box-sizing:border-box;max-height:50vh;overflow-y:auto;position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:var(--bw-space-7);padding:var(--bw-space-7) var(--bw-pad);background:var(--bw-surface-card);border-top:1px solid var(--bw-border);box-shadow:var(--bw-shadow-bar)}
 /* The buttons keep their size and wrap onto their own row when they do not fit. The
    hint takes the rest of its row, or a whole row of its own on a phone, and wraps onto
    more lines rather than being cut short, so a long status such as the name of the tab
-   with unsaved changes is always readable in full. */
+   with unsaved changes is always readable in full. A hint stops growing at four lines and scrolls inside itself, and
+   the bar never takes more than half the window, so on a short or zoomed screen the form
+   above it is never covered whole. */
 .bw-savebar>*{flex:none}
-.bw-savebar__hint{flex:1 1 12rem;min-width:0;margin:0 auto 0 0;font-size:var(--bw-size-body);color:var(--bw-text-muted);display:block;overflow-wrap:anywhere}
+.bw-savebar__hint{flex:1 1 12rem;min-width:0;margin:0 auto 0 0;font-size:var(--bw-size-body);color:var(--bw-text-muted);display:block;overflow-wrap:anywhere;max-height:6em;overflow-y:auto}
 .bw-savebar__hint>.bw-icon{vertical-align:middle;margin-right:var(--bw-space-4)}
 @media (max-width:600px){.bw-savebar__hint{flex-basis:100%}}
 
