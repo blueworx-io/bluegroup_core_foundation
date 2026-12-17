@@ -117,7 +117,9 @@ final class PageLockStylesTest extends TestCase {
 		// Only that value, and only where the block had none.
 		$this->assertTrue( Lock::refuses( $was, str_replace( '"full"', '"wide"', $now ) ) );
 		$this->assertTrue( Lock::refuses( '<!-- wp:spectra/container {"align":"wide"} --><div></div><!-- /wp:spectra/container -->', '<!-- wp:spectra/container {"align":"full"} --><div></div><!-- /wp:spectra/container -->' ) );
-		$this->assertTrue( Lock::refuses( '<!-- wp:spectra/container {"isBlockRootParent":false} --><div></div><!-- /wp:spectra/container -->', '<!-- wp:spectra/container {"isBlockRootParent":true} --><div></div><!-- /wp:spectra/container -->' ) );
+		// It switches the flag on where it was saved off, and never off.
+		$this->assertFalse( Lock::refuses( '<!-- wp:spectra/container {"isBlockRootParent":false} --><div></div><!-- /wp:spectra/container -->', '<!-- wp:spectra/container {"isBlockRootParent":true} --><div></div><!-- /wp:spectra/container -->' ) );
+		$this->assertTrue( Lock::refuses( '<!-- wp:spectra/container {"isBlockRootParent":true} --><div></div><!-- /wp:spectra/container -->', '<!-- wp:spectra/container {"isBlockRootParent":false} --><div></div><!-- /wp:spectra/container -->' ) );
 	}
 
 	public function test_a_class_or_inline_style_written_into_the_markup_is_refused(): void {
@@ -566,7 +568,38 @@ final class PageLockStylesTest extends TestCase {
 		$this->assertSame( $now, $this->stored( $was, $now ), 'Spectra not style locked' );
 	}
 
+	public function test_the_added_width_comes_off_however_the_settings_are_written(): void {
+		$was = '<!-- wp:spectra/container {"a":1.0} --><div></div><!-- /wp:spectra/container -->';
+		foreach ( [ '{"a":1.0,"\u0061lign":"full","isBlockRootParent":true}', '{"align":"full","a":1.0,"align":"full","isBlockRootParent":true}' ] as $attrs ) {
+			$stored = $this->stored( $was, '<!-- wp:spectra/container ' . $attrs . ' --><div></div><!-- /wp:spectra/container -->' );
+			$this->assertSame( $was, $stored, $attrs );
+		}
+	}
+
+	public function test_a_container_saved_with_its_root_flag_off_can_still_have_its_words_changed(): void {
+		$page = static function ( $attrs, $words ) {
+			return '<!-- wp:spectra/container ' . $attrs . ' --><!-- wp:spectra/content {"text":"' . $words . '"} /--><!-- /wp:spectra/container -->';
+		};
+		$was = $page( '{"isBlockRootParent":false}', 'Old' );
+		$now = $page( '{"isBlockRootParent":true,"align":"full"}', 'New' );
+		$this->assertFalse( Lock::refuses( $was, $now ) );
+		$this->assertSame( $page( '{"isBlockRootParent":true}', 'New' ), $this->stored( $was, $now ), 'width off again' );
+		$inner = '<!-- wp:spectra/container --><!-- wp:spectra/container {"isBlockRootParent":%s} --><!-- /wp:spectra/container --><!-- /wp:spectra/container -->';
+		$this->assertTrue( Lock::refuses( sprintf( $inner, 'false' ), sprintf( $inner, 'true' ) ), 'not inside another Spectra block' );
+	}
+
 	// Layout written into the words.
+
+	public function test_a_tag_left_unfinished_still_counts(): void {
+		foreach ( [ 'One two <h2 ', 'One two <h2', 'One two <h2 title=\u0022a', "One two <h2 title='a", 'One two <span style=\u0022color:red\u0022 ' ] as $words ) {
+			$this->assertTrue( Lock::refuses( '<!-- wp:spectra/content {"text":"One two"} /-->', '<!-- wp:spectra/content {"text":"' . $words . '"} /-->' ), $words );
+		}
+		$this->assertFalse( Lock::refuses( self::text( 'One two' ), self::text( 'One < two' ) ), 'a lone bracket' );
+	}
+
+	public function test_angle_brackets_round_words_that_are_no_element_are_only_words(): void {
+		$this->assertFalse( Lock::refuses( '<!-- wp:spectra-pro/field {"placeholder":"Name","label":"Name"} /-->', '<!-- wp:spectra-pro/field {"placeholder":"Name <first last>","label":"Name <yours>"} /-->' ) );
+	}
 
 	public function test_layout_elements_cannot_be_written_into_a_text_setting(): void {
 		$was = self::text( 'One two' );

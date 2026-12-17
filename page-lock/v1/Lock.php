@@ -112,6 +112,9 @@ final class Lock {
 	/** Elements that are part of the words they sit in. */
 	const INLINE = 'a|abbr|b|bdi|bdo|br|cite|code|del|em|font|i|ins|kbd|mark|q|s|samp|small|span|strike|strong|sub|sup|time|tt|u|var|wbr';
 
+	/** Every element a browser or WordPress knows. Other words in angle brackets are taken out when the page is shown. */
+	const ELEMENTS = 'a|abbr|acronym|address|applet|area|article|aside|audio|b|base|basefont|bdi|bdo|bgsound|big|blink|blockquote|body|br|button|canvas|caption|center|cite|code|col|colgroup|content|data|datalist|dd|del|details|dfn|dialog|dir|div|dl|dt|em|embed|fieldset|figcaption|figure|font|footer|form|frame|frameset|h1|h2|h3|h4|h5|h6|head|header|hgroup|hr|html|i|iframe|image|img|input|ins|isindex|kbd|keygen|label|legend|li|link|listing|main|map|mark|marquee|math|menu|menuitem|meta|meter|multicol|nav|nextid|nobr|noembed|noframes|noscript|object|ol|optgroup|option|output|p|param|picture|plaintext|pre|progress|q|rb|rp|rt|rtc|ruby|s|samp|script|search|section|select|shadow|slot|small|source|spacer|span|strike|strong|style|sub|summary|sup|svg|table|tbody|td|template|textarea|tfoot|th|thead|time|title|tr|track|tt|u|ul|var|video|wbr|xmp';
+
 	/** Hides the add-block button, which stays on screen, greyed out, when the editor is locked. */
 	const NO_ADD_BUTTON = '.editor-document-tools__inserter-toggle,.edit-post-header-toolbar__inserter-toggle{display:none!important}';
 
@@ -796,6 +799,10 @@ final class Lock {
 					}
 					foreach ( $after as $key => $value ) {
 						if ( array_key_exists( $key, $before ) ) {
+							// Its editor switches the flag on, too, where it was saved switched off.
+							if ( 'isBlockRootParent' === $key && isset( $adds[ $key ] ) && true === $value && false === $before[ $key ] ) {
+								$after[ $key ] = false;
+							}
 							continue;
 						}
 						if ( ( in_array( $key, $fills, true ) && is_string( $value ) && '' !== $value ) || ( array_key_exists( $key, $adds ) && $adds[ $key ] === $value ) || ( self::ROOT_FLAG === $key && $top === $value ) ) {
@@ -882,7 +889,16 @@ final class Lock {
 					}
 					unset( $settings->{$key} );
 					$one   = '"' . $key . '"\s*:\s*' . preg_quote( json_encode( $value ), '/' );
+					$kept  = $attrs;
 					$attrs = get_object_vars( $settings ) ? self::rewrite( $attrs, ',\s*' . $one . '|' . $one . '\s*,\s*', '', $settings ) : '';
+					if ( $attrs === $kept ) {
+						// Written twice, or in another way: written out again, as WordPress does it.
+						$attrs = str_replace(
+							array( '--', '<', '>', '&', '\\"' ),
+							array( '\\u002d\\u002d', '\\u003c', '\\u003e', '\\u0026', '\\u0022' ),
+							json_encode( $settings, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION )
+						);
+					}
 				}
 				return $attrs;
 			}
@@ -1023,7 +1039,13 @@ final class Lock {
 			if ( ! is_string( $value ) || false === strpos( $value, '<' ) ) {
 				continue;
 			}
-			foreach ( self::html_tokens( $value ) as $token ) {
+			// WordPress finishes a tag left unfinished at the end, so it is read as finished.
+			$tokens = self::html_tokens( $value );
+			foreach ( array( '>', '">', "'>" ) as $end ) {
+				$more   = self::html_tokens( $value . $end );
+				$tokens = count( $more ) > count( $tokens ) ? $more : $tokens;
+			}
+			foreach ( $tokens as $token ) {
 				$style = self::look_of_words( $token );
 				if ( ! $token['end'] && null !== $style ) {
 					$out[] = $token['name'] . ' ' . json_encode( $style ) . ( isset( $token['text'] ) ? $token['text'] : '' );
@@ -1048,7 +1070,9 @@ final class Lock {
 		$style = $whole ? $style : array_filter( $style, 'strlen' );
 		$style = $style + array_intersect_key( $token['attrs'], array_flip( self::LAYOUT_ATTRS ) );
 		ksort( $style );
-		return $style || $whole || ! isset( self::words( self::INLINE )[ $token['name'] ] ) ? $style : null;
+		$name  = $token['name'];
+		$only  = isset( self::words( self::INLINE )[ $name ] ) || ( false === strpos( $name, '-' ) && ! isset( self::words( self::ELEMENTS )[ $name ] ) );
+		return $style || $whole || ! $only ? $style : null;
 	}
 
 	/**
@@ -3885,6 +3909,7 @@ final class Lock {
 				'hideStyles'   => self::hides_style_controls( $post ),
 				'lockOnSave'   => self::applies( $post->ID ) && ! self::frozen( $post ),
 				'styleBlocks'  => self::style_namespaces(),
+				'contentAttrs' => self::content_attributes(),
 				'hideStylesCss' => self::HIDE_STYLES,
 				'copy'         => array(
 					'title'    => __( 'Page lock', 'blueworx-page-lock' ),

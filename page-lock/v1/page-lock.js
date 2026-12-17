@@ -50,21 +50,25 @@
 	var hidingStyles = !! config.hideStyles;
 	var styleClass = 'blueworx-page-lock-hide-styles';
 
+	// Whether the site lets clients choose a width.
+	var widthIsContent = ( config.contentAttrs || [] ).indexOf( 'align' ) !== -1;
+
 	function watchSelection() {
 		if ( ! hidingStyles ) {
 			return;
 		}
 		// Spectra's own toolbar buttons for turning text into a heading, for the
 		// layout of a container and for its width, named in the person's
-		// language. The server keeps all three as built.
+		// language. The server keeps all three as built, unless the site lets
+		// clients choose a width.
 		if ( wp.i18n ) {
 			var __ = wp.i18n.__;
 			var buttons = document.createElement( 'style' );
 			buttons.textContent = [
 				__( 'Change HTML tag', 'spectra-blocks' ),
 				__( 'Change Layout', 'spectra-blocks' ),
-				__( 'Align', 'spectra-blocks' ),
-			].map( function ( label ) {
+				widthIsContent ? '' : __( 'Align', 'spectra-blocks' ),
+			].filter( Boolean ).map( function ( label ) {
 				return 'body.' + styleClass + ' .block-editor-block-toolbar [aria-label=' + JSON.stringify( label ) + ']';
 			} ).join( ',' ) + '{display:none!important}';
 			document.head.appendChild( buttons );
@@ -139,11 +143,13 @@
 
 	// Opening a page, Spectra makes a container full width if it was saved without
 	// its root flag. The server does not keep that, so the editor does not show it.
+	// Spectra does it once, so it is undone once.
 	function KeepWidth( props ) {
 		var built = wp.element.useRef( ! props.attributes.align && ! props.attributes.isBlockRootParent );
 		var align = props.attributes.align;
 		wp.element.useEffect( function () {
 			if ( built.current && 'full' === align ) {
+				built.current = false;
 				var editor = wp.data.dispatch( 'core/block-editor' );
 				editor.__unstableMarkNextChangeAsNotPersistent();
 				editor.updateBlockAttributes( props.clientId, { align: undefined } );
@@ -156,6 +162,7 @@
 	// shows them: a button that is only an icon, or an icon that is not decoration.
 	// Spectra reads out such a button's own text unless it has a label setting, or
 	// a label written into its HTML attributes, which is not the client's to change.
+	// Its plain button has to be a link for that, and Pro's form button never does it.
 	function labelSettings( props ) {
 		var a = props.attributes;
 		var type = wp.blocks && wp.blocks.getBlockType( props.name );
@@ -167,7 +174,7 @@
 		if ( has.showText && ! a.showText ) {
 			if ( has.ariaLabel ) {
 				out.push( 'ariaLabel' );
-			} else if ( has.text && ! written ) {
+			} else if ( has.text && ! written && 'spectra-pro/form-button' !== props.name && ( 'spectra/button' !== props.name || a.linkURL ) ) {
 				out.push( 'text' );
 			}
 			if ( has.hoverIconAriaLabel && a.showIconOnHover && a.hoverIcon ) {
@@ -189,7 +196,7 @@
 		return 'text' === setting ? box.content.textContent : box.value;
 	}
 	function labelHtml( words ) {
-		return words.replace( /</g, '&lt;' ).replace( />/g, '&gt;' );
+		return words.replace( /&(?=[#a-z0-9])/gi, '&amp;' ).replace( /</g, '&lt;' ).replace( />/g, '&gt;' );
 	}
 
 	// One line of content that Spectra offers only in the sidebar, such as a map's address.
@@ -240,7 +247,7 @@
 					wp.element.Fragment,
 					null,
 					h( BlockEdit, props ),
-					'spectra/container' === props.name ? h( KeepWidth, props ) : null,
+					'spectra/container' === props.name && ! widthIsContent ? h( KeepWidth, props ) : null,
 					props.isSelected && /\/google-map$/.test( props.name ) ? h( TextControl, { block: props, setting: 'address', icon: 'location', label: config.copy.address } ) : null,
 					labels.map( function ( setting ) {
 						var hover = 'hoverIconAriaLabel' === setting;

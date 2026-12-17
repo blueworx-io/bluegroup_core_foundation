@@ -481,7 +481,7 @@ test('a section a tool built narrow stays narrow after a client edits its words'
 
   // A button that is only an icon: its screen-reader label is content.
   await toolbarOf('spectra/button');
-  for (const [name, words] of [['Label for screen readers', 'Read <the> guide'], ['Label for screen readers on hover', 'New <label>']]) {
+  for (const [name, words] of [['Label for screen readers', 'Read <the> News&notes'], ['Label for screen readers on hover', 'New <label>']]) {
     await cp.getByRole('button', { name, exact: true }).click();
     await cp.getByRole('textbox', { name, exact: true }).fill(words);
     await expect(cp.getByRole('textbox', { name, exact: true })).toHaveValue(words);
@@ -506,7 +506,7 @@ test('a section a tool built narrow stays narrow after a client edits its words'
   expect(raw).not.toContain('"align"');
   expect(raw).not.toContain('isBlockRootParent');
   expect(await widths(), 'the page looks as it was built').toEqual(before);
-  await expect(page.getByRole('link', { name: 'Read <the> guide', exact: true }), 'what the published button announces').toBeVisible();
+  await expect(page.getByRole('link', { name: 'Read <the> News&notes', exact: true }), 'what the published button announces').toBeVisible();
   await expect(page.locator('[data-hover-aria-label]')).toHaveAttribute('data-hover-aria-label', 'New <label>');
   expect(pageErrors).toEqual([]);
 });
