@@ -359,8 +359,8 @@ body.toplevel_page_<slug> #wpfooter { display: none; }
 
 Any screen where a site owner edits a record or plugin settings is built by the
 **page editor library** (`editor/` in this skill), never by hand. Page content is not edited
-here at all: a page is built from the plugin's own section blocks in WordPress's block editor, and the
-block editor's own UI is outside this system. The library owns the shape;
+here at all: a page is built in WordPress's block editor from standard blocks, then Spectra, then
+Spectra Pro, and the block editor's own UI is outside this system. The library owns the shape;
 the plugin owns only what goes in it.
 
 **The skeleton, always in this order:** page header (`bw-pagehead`) → tabs (`bw-tabs`, optional)
@@ -458,9 +458,9 @@ twice means the two can disagree with no way to tell which is right.
 
 ## Section blocks
 
-Pages are built only from section blocks, edited in WordPress's block editor and locked by the
-shared page lock (blog posts keep WordPress's standard blocks). A reusable part of a page — a hero, a team
-list, an FAQ, a sponsor strip — is a **section block** the plugin ships. One shape, every plugin:
+Pages are built in WordPress's block editor from standard blocks, then Spectra, then Spectra Pro, and
+locked by the shared page lock (blog posts keep WordPress's standard blocks). When none of those can do
+a part of a page, it is a **section block** of our own. One shape, every plugin:
 
 - A folder per block, `blocks/<name>/`, registered with `register_block_type( __DIR__ . '/blocks/<name>' )`.
 - `block.json`: `"name": "<plugin>/<section>"`, `"apiVersion": 3`, `"render": "file:./render.php"`,

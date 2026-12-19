@@ -179,6 +179,26 @@ theme's Client Admin: what they did not touch stays as built.
 **Not done yet:** the lock does not check the style of standard WordPress
 blocks, only Spectra's.
 
+### Keep the page light
+
+Checked on ten of our home pages, 19 Dec 2026. Sites on the BlueWorx theme load
+between 2 and 21 stylesheets. Hiraste loads 199 and WSO 127, because their
+setup loads the styles of every block SureCart and Spectra have, used or not.
+
+1. **Load the styles of the blocks on the page, and no others.** On a site not
+   on the theme, switch on WordPress's own
+   `should_load_separate_core_block_assets` and
+   `should_load_block_assets_on_demand` filters, on the front end only.
+2. **A header or popup printed outside the page content needs its own check.**
+   Its styles can be missed, above all on Elementor pages and the not-found
+   page.
+3. **Ask for only the font weights the design uses,** in one request, with
+   `display=swap`. Never every weight from 100 to 900.
+4. **The top image is never lazy-loaded.** Preload it with high priority.
+   Images further down stay lazy.
+5. **Count before you finish.** More than about 30 stylesheets on a finished page
+   means something is loading that the page does not use.
+
 ### Site CSS
 
 Site-specific CSS lives in WordPress's own **Additional CSS** (Appearance ›

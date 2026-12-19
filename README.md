@@ -11,7 +11,7 @@ shared `blueworx-admin-design` system committed here at
 [`.claude/skills/blueworx-admin-design/`](.claude/skills/blueworx-admin-design/).
 That system also carries the **page editor** — the shared shell and behaviour for any screen where a
 site owner edits a record or plugin settings, so every plugin's editing experience is the same one.
-Pages are built from the plugin's own section blocks in WordPress's block editor, locked so clients change content only, not on a screen of ours.
+Pages are built in WordPress's block editor from standard blocks, then Spectra, then Spectra Pro, and locked so clients change content only, not on a screen of ours.
 
 ## Starter Prompt
 
@@ -386,7 +386,8 @@ and the release checklist — is in
   with nobody watching
 - `docs/theme-follows-plugin.md` — the one-way rule that plugin work must also go into the BlueWorx theme, and the check that enforces it
 - `docs/research/` — the research behind standards we've set. `page-editing-standard/`
-  is why every page is built from locked section blocks (report, plus the notes behind it)
+  is why every page is built from blocks and locked (report, plus the notes behind it). It was
+  written when pages used only our own section blocks; the order is now in `docs/recipe-book.md`
 
 _The Team Guidelines doc (the other reference) lives in ClickUp._
 
