@@ -1,5 +1,11 @@
 # Changelog
 
+## Page rules: build from standard blocks and Spectra first, and keep pages light
+
+- The README, project template, WordPress starter prompt and admin design guide still said pages use only our own section blocks. They now give the order agreed on 11 December: standard WordPress blocks, Spectra, Spectra Pro, a little site CSS, then a block of our own as the last resort. Pages are still locked.
+- New "Keep the page light" rules in the recipe book, from a check of ten of our home pages: load only the styles of the blocks on the page, only the font weights in use, and the top image first.
+- No code changed.
+
 ## Page lock 1.2.2: a Client Admin's edits are no longer lost
 
 - WordPress cleans the HTML of a login that may not save raw HTML, such as the theme's Client Admin. On a locked page with a highlighted word, custom CSS, an inline drawing or similar, the lock took that for a style change: the person's words were dropped while the save said it had worked. Their words are now saved.
