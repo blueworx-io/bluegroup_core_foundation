@@ -1,5 +1,9 @@
 # Changelog
 
+## Test sites let plugins update themselves again
+
+- Test sites still stay on the WordPress version they were made with, but plugins can update themselves again. Holding everything back broke the tests of plugins that install their own releases, such as Forge.
+
 ## Page lock 1.2.2: a Client Admin's edits are no longer lost
 
 - WordPress cleans the HTML of a login that may not save raw HTML, such as the theme's Client Admin. On a locked page with a highlighted word, custom CSS, an inline drawing or similar, the lock took that for a style change: the person's words were dropped while the save said it had worked. Their words are now saved.
