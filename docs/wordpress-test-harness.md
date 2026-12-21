@@ -71,7 +71,8 @@ turned on first. In CI the same two settings are `wordpress_version: 7.2-RC1` an
 A test site never updates WordPress itself, so a site made with `7.1` stays on
 `7.1`. Before this, a new install updated itself to the next major release
 within the hour, and a comparison between two versions could quietly be 7.2
-against 7.2.
+against 7.2. Plugins still update themselves, so a plugin that installs its own
+releases can be tested.
 
 ## Testing a theme
 

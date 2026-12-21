@@ -147,10 +147,11 @@ test('bootstrapScript: Gutenberg is activated before the plugin when asked for, 
   assert.ok(php.indexOf('gutenberg/gutenberg.php') < php.indexOf("activate_plugin( $main"));
 });
 
-test('wpConfigSource: the site never updates itself, so it stays on the version it was made with', () => {
+test('wpConfigSource: WordPress never updates itself, but plugins still can', () => {
   const php = wpConfigSource({ baseUrl: 'http://127.0.0.1:8906', jwtSecret: 'x' });
-  assert.ok(php.includes("define( 'AUTOMATIC_UPDATER_DISABLED', true );"));
+  assert.ok(php.includes("define( 'WP_AUTO_UPDATE_CORE', false );"));
+  assert.ok(!php.includes('AUTOMATIC_UPDATER_DISABLED'));
   assert.ok(php.includes("define( 'WP_HOME', 'http://127.0.0.1:8906' );"));
   assert.ok(php.includes("define( 'BLUEWORX_LABS_JWT_SECRET', 'x' );"));
-  assert.ok(php.indexOf('AUTOMATIC_UPDATER_DISABLED') < php.indexOf("require_once ABSPATH . 'wp-settings.php';"));
+  assert.ok(php.indexOf('WP_AUTO_UPDATE_CORE') < php.indexOf("require_once ABSPATH . 'wp-settings.php';"));
 });

@@ -187,7 +187,9 @@ define( 'WP_DEBUG_LOG', true );
 // A test site stays on the WordPress it was made with. A new install updates
 // itself to each major release, so a site made with --wp-version 7.1 was
 // quietly running 7.2 within the hour, and comparing the two meant nothing.
-define( 'AUTOMATIC_UPDATER_DISABLED', true );
+// Only WordPress itself is held back: plugins still update themselves, so a
+// plugin that installs its own releases can be tested.
+define( 'WP_AUTO_UPDATE_CORE', false );
 define( 'WP_HOME', '${baseUrl}' );
 define( 'WP_SITEURL', '${baseUrl}' );
 if ( ! defined( 'ABSPATH' ) ) { define( 'ABSPATH', __DIR__ . '/' ); }
